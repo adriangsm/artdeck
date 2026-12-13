@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import type { ReactNode } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
 import { imageUrl } from '@/lib/tcgdex';
 import { colors, radius, spacing } from '@/lib/theme';
@@ -82,11 +82,23 @@ export function EmptyState({ title, hint }: { title: string; hint?: string }) {
   );
 }
 
-export function CardThumb({ image, width = 64 }: { image?: string; width?: number }) {
+export function CardThumb({ image, width = 64, name, number }: { image?: string; width?: number; name?: string; number?: string }) {
   const uri = imageUrl(image, 'low');
+  const [failed, setFailed] = useState(false);
   return (
     <View style={[styles.thumb, { width, height: width * 1.393 }]}>
-      {uri ? <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="contain" transition={150} /> : <Text style={styles.muted}>?</Text>}
+      {uri && !failed ? (
+        <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="contain" transition={150} onError={() => setFailed(true)} />
+      ) : (
+        <View style={{ alignItems: 'center', padding: 4 }}>
+          {name && width >= 80 ? (
+            <Text numberOfLines={3} style={{ color: colors.text, fontSize: 12, fontWeight: '600', textAlign: 'center' }}>
+              {name}
+            </Text>
+          ) : null}
+          <Text style={[styles.muted, { fontSize: width >= 80 ? 11 : 10, marginTop: 2 }]}>{number ?? '?'}</Text>
+        </View>
+      )}
     </View>
   );
 }

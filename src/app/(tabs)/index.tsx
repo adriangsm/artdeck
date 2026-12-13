@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import { CardThumb, EmptyState, Loading, Muted, styles } from '@/components/ui';
 import { useStore } from '@/lib/store';
-import { languageLabel, listSets, searchCards, type CardBrief, type SetBrief } from '@/lib/tcgdex';
+import { fillMissingImages, languageLabel, listSets, searchCards, type CardBrief, type SetBrief } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 
 export default function CatalogScreen() {
@@ -33,7 +33,12 @@ export default function CatalogScreen() {
     setSearching(true);
     const t = setTimeout(() => {
       searchCards(lang, q)
-        .then(setResults, () => setResults([]))
+        .then(async (r) => {
+          setResults(r);
+          const filled = await fillMissingImages(lang, r);
+          if (filled !== r) setResults((cur) => (cur === r ? filled : cur));
+        })
+        .catch(() => setResults([]))
         .finally(() => setSearching(false));
     }, 350);
     return () => clearTimeout(t);
@@ -67,7 +72,7 @@ export default function CatalogScreen() {
             contentContainerStyle={{ padding: spacing.md }}
             renderItem={({ item }) => (
               <Pressable style={{ flex: 1 / 3, padding: spacing.xs }} onPress={() => router.push(`/card/${lang}/${item.id}`)}>
-                <CardThumb image={item.image} width={105} />
+                <CardThumb image={item.image} width={105} name={item.name} number={item.localId} />
                 <Text numberOfLines={1} style={[styles.muted, { marginTop: 4 }]}>
                   {item.name} · {item.id}
                 </Text>

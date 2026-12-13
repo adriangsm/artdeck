@@ -5,7 +5,7 @@ import { ScrollView, Text, View } from 'react-native';
 import { Button, Card, Chip, ChipRow, EmptyState, Field, Loading, Muted, SectionTitle, styles } from '@/components/ui';
 import { cardmarketPrice, eur, estimatePrice, shortTermChange } from '@/lib/pricing';
 import { useStore } from '@/lib/store';
-import { getCard, imageUrl, languageLabel, type CardDetail, type TcgplayerVariantPrice } from '@/lib/tcgdex';
+import { cardImageFallback, getCard, imageUrl, languageLabel, type CardDetail, type TcgplayerVariantPrice } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 import { CONDITIONS, FINISHES, type CardRef, type Condition, type Finish, type TransactionKind } from '@/lib/types';
 
@@ -29,11 +29,20 @@ export default function CardScreen() {
   const [fees, setFees] = useState('');
   const [who, setWho] = useState('');
   const [saved, setSaved] = useState<string | null>(null);
+  const [imageFromEn, setImageFromEn] = useState(false);
+  const [imageFailed, setImageFailed] = useState(false);
 
   useEffect(() => {
     getCard(lang, id).then(
-      (c) => {
+      async (c) => {
         setCard(c);
+        if (!c.image) {
+          const img = await cardImageFallback(lang, c);
+          if (img) {
+            setCard({ ...c, image: img });
+            setImageFromEn(true);
+          }
+        }
         // Acabado por defecto según las variantes que existen.
         if (c.variants && !c.variants.normal) {
           setFinish(c.variants.holo ? 'holo' : c.variants.reverse ? 'reverse' : 'normal');
@@ -114,8 +123,17 @@ export default function CardScreen() {
       <Stack.Screen options={{ title: card.name }} />
       <View style={{ alignItems: 'center' }}>
         <View style={{ width: 260, height: 362, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.surfaceAlt }}>
-          {card.image ? <Image source={{ uri: imageUrl(card.image, 'high') }} style={{ flex: 1 }} contentFit="contain" transition={200} /> : null}
+          {card.image && !imageFailed ? (
+            <Image source={{ uri: imageUrl(card.image, 'high') }} style={{ flex: 1 }} contentFit="contain" transition={200} onError={() => setImageFailed(true)} />
+          ) : (
+            <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg }}>
+              <Text style={{ color: colors.text, fontWeight: '700', fontSize: 18, textAlign: 'center' }}>{card.name}</Text>
+              <Muted style={{ marginTop: spacing.sm }}>{card.localId}</Muted>
+              <Muted style={{ marginTop: spacing.md, textAlign: 'center' }}>Imagen no disponible todavía en este idioma</Muted>
+            </View>
+          )}
         </View>
+        {imageFromEn && !imageFailed ? <Muted style={{ marginTop: spacing.xs, fontSize: 11 }}>Imagen de la edición en inglés</Muted> : null}
       </View>
 
       <Text style={{ color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.lg }}>{card.name}</Text>

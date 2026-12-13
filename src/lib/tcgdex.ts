@@ -36,6 +36,8 @@ export interface CardBrief {
   localId: string;
   name: string;
   image?: string;
+  /** true si la imagen es la de la edición en inglés. */
+  imageFallback?: boolean;
 }
 
 export interface SetDetail extends SetBrief {
@@ -100,7 +102,14 @@ async function get<T>(lang: string, path: string): Promise<T> {
   const url = `${BASE}/${lang}${path}`;
   const hit = cache.get(url);
   if (hit && Date.now() - hit.at < TTL_MS) return hit.data as T;
-  const res = await fetch(url);
+  let res: Response;
+  try {
+    res = await fetch(url);
+  } catch {
+    // Un fallo de red puntual (muy común con datos móviles): reintentamos una vez.
+    await new Promise((r) => setTimeout(r, 800));
+    res = await fetch(url);
+  }
   if (!res.ok) {
     throw new Error(res.status === 404 ? 'No encontrado en este idioma' : `Error ${res.status} del catálogo`);
   }
@@ -130,4 +139,47 @@ export function searchCards(lang: string, name: string, page = 1): Promise<CardB
     'pagination:itemsPerPage': '60',
   });
   return get<CardBrief[]>(lang, `/cards?${q.toString()}`);
+}
+
+// --- Imágenes que faltan -------------------------------------------------
+// Muchas cartas no tienen imagen escaneada en algunos idiomas (sobre todo en
+// expansiones antiguas o recién salidas). Como la ilustración es la misma,
+// usamos la imagen de la versión en inglés cuando existe.
+
+const FALLBACK_LANG = 'en';
+
+/** Id de la expansión a partir del id de carta ("sv03.5-025" -> "sv03.5"). */
+export function setIdOf(cardId: string): string {
+  const i = cardId.lastIndexOf('-');
+  return i > 0 ? cardId.slice(0, i) : cardId;
+}
+
+/** Rellena las imágenes que faltan con las de la edición en inglés. */
+export async function fillMissingImages<T extends CardBrief>(lang: string, cards: T[]): Promise<T[]> {
+  if (lang === FALLBACK_LANG) return cards;
+  const missing = cards.filter((c) => !c.image);
+  if (missing.length === 0) return cards;
+  const setIds = [...new Set(missing.map((c) => setIdOf(c.id)))].slice(0, 8);
+  const images = new Map<string, string>();
+  await Promise.all(
+    setIds.map(async (sid) => {
+      try {
+        const en = await get<SetDetail>(FALLBACK_LANG, `/sets/${encodeURIComponent(sid)}`);
+        for (const c of en.cards) if (c.image) images.set(c.id, c.image);
+      } catch {
+        // La expansión no existe en inglés (p. ej. exclusivas asiáticas).
+      }
+    }),
+  );
+  return cards.map((c) => (c.image || !images.has(c.id) ? c : { ...c, image: images.get(c.id), imageFallback: true }));
+}
+
+/** Imagen de una carta concreta, con respaldo en inglés. */
+export async function cardImageFallback(lang: string, card: CardDetail): Promise<string | undefined> {
+  if (card.image || lang === FALLBACK_LANG) return card.image;
+  try {
+    return (await getCard(FALLBACK_LANG, card.id)).image;
+  } catch {
+    return undefined;
+  }
 }

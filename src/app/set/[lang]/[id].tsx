@@ -3,7 +3,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { CardThumb, Chip, ChipRow, EmptyState, Loading, Muted, styles } from '@/components/ui';
 import { useStore } from '@/lib/store';
-import { getSet, type SetDetail } from '@/lib/tcgdex';
+import { fillMissingImages, getSet, type SetDetail } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 
 export default function SetScreen() {
@@ -14,7 +14,19 @@ export default function SetScreen() {
   const [filter, setFilter] = useState<'todas' | 'tengo' | 'faltan'>('todas');
 
   useEffect(() => {
-    getSet(lang, id).then(setSet, (e: Error) => setError(e.message));
+    let alive = true;
+    getSet(lang, id).then(
+      async (s) => {
+        if (!alive) return;
+        setSet(s);
+        const cards = await fillMissingImages(lang, s.cards);
+        if (alive && cards !== s.cards) setSet({ ...s, cards });
+      },
+      (e: Error) => alive && setError(e.message),
+    );
+    return () => {
+      alive = false;
+    };
   }, [lang, id]);
 
   const owned = useMemo(
@@ -53,7 +65,7 @@ export default function SetScreen() {
         renderItem={({ item }) => (
           <Pressable style={{ flex: 1 / 3, padding: spacing.xs }} onPress={() => router.push(`/card/${lang}/${item.id}`)}>
             <View style={{ opacity: filter === 'todas' && !owned.has(item.id) && ownedCount > 0 ? 0.55 : 1 }}>
-              <CardThumb image={item.image} width={105} />
+              <CardThumb image={item.image} width={105} name={item.name} number={item.localId} />
             </View>
             <Text numberOfLines={1} style={[styles.muted, { marginTop: 4, color: owned.has(item.id) ? colors.accent : colors.textMuted }]}>
               {item.localId} · {item.name}

@@ -66,7 +66,7 @@ export default function SettingsScreen() {
         Catálogo y precios: TCGdex (tcgdex.dev), con datos de Cardmarket y TCGplayer actualizados a diario. El precio por estado es una
         estimación de ArtDeck a partir de la tendencia de Cardmarket.
       </Muted>
-      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 0.3</Muted>
+      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 0.4</Muted>
     </ScrollView>
   );
 }
