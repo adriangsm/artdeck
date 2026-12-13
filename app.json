@@ -1,0 +1,45 @@
+{
+  "expo": {
+    "name": "ArtDeck",
+    "slug": "artdeck",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/icon.png",
+    "userInterfaceStyle": "dark",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.artdeck.app"
+    },
+    "android": {
+      "icon": "./assets/icon.png",
+      "predictiveBackGestureEnabled": false
+    },
+    "web": {
+      "favicon": "./assets/favicon.png",
+      "bundler": "metro",
+      "output": "single",
+      "name": "ArtDeck",
+      "shortName": "ArtDeck",
+      "lang": "es",
+      "themeColor": "#181A21",
+      "backgroundColor": "#0E0F13"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-image",
+      [
+        "expo-splash-screen",
+        {
+          "image": "./assets/splash-icon.png",
+          "imageWidth": 200,
+          "backgroundColor": "#0E0F13"
+        }
+      ]
+    ],
+    "scheme": "artdeck",
+    "experiments": {
+      "typedRoutes": false,
+      "baseUrl": "/artdeck"
+    }
+  }
+}

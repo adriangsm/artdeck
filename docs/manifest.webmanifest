@@ -1,0 +1,31 @@
+{
+  "name": "ArtDeck",
+  "short_name": "ArtDeck",
+  "description": "Tu colección de cartas Pokémon: catálogo, precios, deseos, compras y ventas.",
+  "lang": "es",
+  "start_url": "/artdeck/",
+  "scope": "/artdeck/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#0E0F13",
+  "theme_color": "#181A21",
+  "icons": [
+    {
+      "src": "/artdeck/icons/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/artdeck/icons/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    },
+    {
+      "src": "/artdeck/icons/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "id": "/artdeck/"
+}

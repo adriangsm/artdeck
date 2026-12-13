@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>ArtDeck</title>
+    <meta name="description" content="Tu colección de cartas Pokémon: catálogo, precios, deseos, compras y ventas." />
+    <meta name="theme-color" content="#181A21" />
+    <meta name="color-scheme" content="dark" />
+    <!-- Web instalable (pantalla de inicio del iPhone y Android) -->
+    <link rel="manifest" href="/artdeck/manifest.webmanifest" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="ArtDeck" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black" />
+    <link rel="apple-touch-icon" href="/artdeck/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" href="/artdeck/favicon.png" />
+    <style id="expo-reset">
+      html, body { height: 100%; background: #0E0F13; }
+      body { overflow: hidden; margin: 0; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+      #root { display: flex; height: 100%; flex: 1; }
+      /* Pantalla de carga hasta que arranca la app */
+      #splash { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+        background: #0E0F13; font-family: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif; }
+      #splash .logo { width: 120px; height: 120px; border-radius: 28px; overflow: hidden; }
+      #splash .name { color: #F2F3F5; font-size: 32px; font-weight: 800; letter-spacing: -0.5px; margin-top: 18px; }
+      #splash .name span { color: #F5C542; }
+    </style>
+  <meta name="theme-color" content="#181A21">
+<link rel="icon" href="/artdeck/favicon.ico"/></head>
+  <body>
+    <noscript>ArtDeck necesita JavaScript.</noscript>
+    <div id="root">
+      <div id="splash"><div class="logo"><svg width="120" height="120" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">  <defs>    <radialGradient id="bg" cx="50%" cy="38%" r="75%">      <stop offset="0" stop-color="#262A36"/>      <stop offset="0.6" stop-color="#14161D"/>      <stop offset="1" stop-color="#0B0C10"/>    </radialGradient>    <linearGradient id="gold" x1="0" y1="0" x2="1" y2="1">      <stop offset="0" stop-color="#FFE7A3"/>      <stop offset="0.45" stop-color="#F5C542"/>      <stop offset="1" stop-color="#C8901C"/>    </linearGradient>    <linearGradient id="holo" x1="0" y1="0" x2="1" y2="1">      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0"/>      <stop offset="0.42" stop-color="#FFFFFF" stop-opacity="0"/>      <stop offset="0.5" stop-color="#FFFFFF" stop-opacity="0.55"/>      <stop offset="0.58" stop-color="#FFFFFF" stop-opacity="0"/>      <stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/>    </linearGradient>    <linearGradient id="back" x1="0" y1="0" x2="1" y2="1">      <stop offset="0" stop-color="#3A3F4D"/>      <stop offset="1" stop-color="#22252E"/>    </linearGradient>    <clipPath id="frontClip"><rect x="-150" y="-210" width="300" height="420" rx="30"/></clipPath>  </defs>  <rect width="1024" height="1024" fill="url(#bg)"/>  <g transform="translate(512 512) scale(1.2) translate(-515 -510)">  <!-- carta trasera -->  <g transform="translate(452 520) rotate(-14)">    <rect x="-150" y="-210" width="300" height="420" rx="30" fill="url(#back)" stroke="#F5C542" stroke-opacity="0.55" stroke-width="10"/>  </g>  <!-- carta delantera -->  <g transform="translate(578 500) rotate(8)">    <rect x="-150" y="-210" width="300" height="420" rx="30" fill="url(#gold)"/>    <g clip-path="url(#frontClip)"><rect x="-260" y="-260" width="520" height="520" fill="url(#holo)"/></g>    <rect x="-126" y="-186" width="252" height="372" rx="18" fill="none" stroke="#0E0F13" stroke-opacity="0.22" stroke-width="6"/>    <!-- monograma A -->    <path d="M -78 118 L 0 -120 L 78 118" fill="none" stroke="#0E0F13" stroke-width="40" stroke-linecap="round" stroke-linejoin="miter" stroke-miterlimit="6"/>    <path d="M -42 46 L 42 46" stroke="#0E0F13" stroke-width="34" stroke-linecap="round"/>  </g>  </g></svg></div><div class="name">Art<span>Deck</span></div></div>
+    </div>
+  <script src="/artdeck/expo/static/js/web/r-expo-metro-runtime-6e3724ee93cf01d4fc4eda69f1d718fc.js" defer></script><script src="/artdeck/expo/static/js/web/r-common-61ce7bbc0f01c6d6dfb01d2387a62a1a.js" defer></script><script src="/artdeck/expo/static/js/web/entry-e354c4854c1fe69d7270c16e89a04662.js" defer></script>
+</body>
+</html>
