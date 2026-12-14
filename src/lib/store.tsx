@@ -1,5 +1,15 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { DEFAULT_DATA, localRepository, newId, type Settings, type UserData, type UserDataRepository } from './storage';
+import {
+  DEFAULT_DATA,
+  loadCustomImages,
+  localRepository,
+  newId,
+  saveCustomImages,
+  type CustomImages,
+  type Settings,
+  type UserData,
+  type UserDataRepository,
+} from './storage';
 import type { CollectionItem, Transaction, WishlistItem } from './types';
 
 type NewCollectionItem = Omit<CollectionItem, 'id' | 'addedAt'>;
@@ -19,7 +29,13 @@ interface Store extends UserData {
   updateSettings(patch: Partial<Settings>): void;
   /** Sustituye todos los datos (restaurar copia de seguridad). */
   replaceAll(data: UserData): void;
+  customImages: CustomImages;
+  /** Foto propia de una carta (o undefined para quitarla). */
+  setCustomImage(lang: string, cardId: string, dataUrl: string | undefined): Promise<void>;
+  replaceCustomImages(images: CustomImages): void;
 }
+
+export const imageKey = (lang: string, cardId: string) => `${lang}:${cardId}`;
 
 const StoreContext = createContext<Store | null>(null);
 
@@ -33,6 +49,31 @@ export function StoreProvider({
   const [data, setData] = useState<UserData>(DEFAULT_DATA);
   const [ready, setReady] = useState(false);
   const loaded = useRef(false);
+  const [customImages, setCustomImages] = useState<CustomImages>({});
+  const imagesRef = useRef<CustomImages>({});
+
+  useEffect(() => {
+    loadCustomImages().then((imgs) => {
+      imagesRef.current = imgs;
+      setCustomImages(imgs);
+    });
+  }, []);
+
+  const setCustomImage = useCallback(async (lang: string, cardId: string, dataUrl: string | undefined) => {
+    const next = { ...imagesRef.current };
+    const key = imageKey(lang, cardId);
+    if (dataUrl) next[key] = dataUrl;
+    else delete next[key];
+    imagesRef.current = next;
+    setCustomImages(next);
+    await saveCustomImages(next);
+  }, []);
+
+  const replaceCustomImages = useCallback((images: CustomImages) => {
+    imagesRef.current = images;
+    setCustomImages(images);
+    saveCustomImages(images).catch(() => {});
+  }, []);
 
   useEffect(() => {
     repository.load().then((d) => {
@@ -78,8 +119,11 @@ export function StoreProvider({
       removeTransaction: (id) => update((d) => ({ ...d, transactions: d.transactions.filter((t) => t.id !== id) })),
       updateSettings: (patch) => update((d) => ({ ...d, settings: { ...d.settings, ...patch } })),
       replaceAll: (next) => update(() => next),
+      customImages,
+      setCustomImage,
+      replaceCustomImages,
     }),
-    [data, ready, update],
+    [data, ready, update, customImages, setCustomImage, replaceCustomImages],
   );
 
   return <StoreContext.Provider value={store}>{children}</StoreContext.Provider>;

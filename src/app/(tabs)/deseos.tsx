@@ -2,13 +2,13 @@ import { router } from 'expo-router';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { CardThumb, EmptyState, Muted, styles } from '@/components/ui';
 import { cardmarketPrice, eur } from '@/lib/pricing';
-import { useStore } from '@/lib/store';
+import { imageKey, useStore } from '@/lib/store';
 import { languageLabel } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 import { cardKey, useCardDetails } from '@/lib/useCardDetails';
 
 export default function WishlistScreen() {
-  const { wishlist, removeFromWishlist } = useStore();
+  const { wishlist, removeFromWishlist, customImages } = useStore();
   const { details } = useCardDetails(wishlist);
 
   if (wishlist.length === 0) {
@@ -44,7 +44,7 @@ export default function WishlistScreen() {
             onPress={() => router.push(`/card/${w.lang}/${w.cardId}`)}
             onLongPress={() => removeFromWishlist(w.id)}
           >
-            <CardThumb image={w.image} width={48} />
+            <CardThumb image={customImages[imageKey(w.lang, w.cardId)] ?? w.image} width={48} number={w.localId} />
             <View style={{ flex: 1 }}>
               <Text style={styles.rowTitle} numberOfLines={1}>
                 {w.name}

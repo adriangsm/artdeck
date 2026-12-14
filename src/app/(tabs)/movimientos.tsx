@@ -2,12 +2,12 @@ import { useMemo, useState } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { Card, CardThumb, Chip, ChipRow, EmptyState, Muted, styles } from '@/components/ui';
 import { eur, round2 } from '@/lib/pricing';
-import { useStore } from '@/lib/store';
+import { imageKey, useStore } from '@/lib/store';
 import { colors, spacing } from '@/lib/theme';
 import type { TransactionKind } from '@/lib/types';
 
 export default function TransactionsScreen() {
-  const { transactions, removeTransaction } = useStore();
+  const { transactions, removeTransaction, customImages } = useStore();
   const [filter, setFilter] = useState<'todas' | TransactionKind>('todas');
 
   const totals = useMemo(() => {
@@ -62,7 +62,7 @@ export default function TransactionsScreen() {
         }
         renderItem={({ item: t }) => (
           <Pressable style={styles.row} onLongPress={() => removeTransaction(t.id)}>
-            <CardThumb image={t.image} width={40} />
+            <CardThumb image={customImages[imageKey(t.lang, t.cardId)] ?? t.image} width={40} number={t.localId} />
             <View style={{ flex: 1 }}>
               <Text style={styles.rowTitle} numberOfLines={1}>
                 {t.name}

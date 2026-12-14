@@ -7,23 +7,25 @@ import { LANGUAGES } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 
 export default function SettingsScreen() {
-  const { settings, updateSettings, collection, wishlist, transactions, replaceAll } = useStore();
+  const { settings, updateSettings, collection, wishlist, transactions, replaceAll, customImages, replaceCustomImages } = useStore();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
 
   const onExport = async () => {
-    const r = await exportBackup({ collection, wishlist, transactions, settings });
+    const r = await exportBackup({ collection, wishlist, transactions, settings }, customImages);
     if (r !== 'cancelled') setMsg({ ok: true, text: 'Copia creada. Guárdala en Archivos o iCloud.' });
   };
 
   const onImport = async () => {
     try {
-      const data = await pickBackup();
-      if (!data) return;
+      const picked = await pickBackup();
+      if (!picked) return;
+      const { data, images } = picked;
       const ok = globalThis.confirm?.(
         `La copia tiene ${data.collection.length} entradas de colección, ${data.wishlist.length} deseos y ${data.transactions.length} movimientos. ¿Sustituir tus datos actuales?`,
       );
       if (ok === false) return;
       replaceAll(data);
+      if (images) replaceCustomImages(images);
       setMsg({ ok: true, text: 'Copia restaurada.' });
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : 'No se pudo leer el archivo' });
@@ -45,7 +47,7 @@ export default function SettingsScreen() {
       <SectionTitle>Tus datos</SectionTitle>
       <Card>
         <Text style={{ color: colors.text }}>
-          {collection.length} entradas en la colección · {wishlist.length} deseos · {transactions.length} movimientos
+          {collection.length} entradas en la colección · {wishlist.length} deseos · {transactions.length} movimientos · {Object.keys(customImages).length} fotos propias
         </Text>
         <Muted style={{ marginTop: spacing.sm }}>
           Se guardan solo en este dispositivo. Haz una copia de vez en cuando para no perderlos si borras la app.
@@ -66,7 +68,7 @@ export default function SettingsScreen() {
         Catálogo y precios: TCGdex (tcgdex.dev), con datos de Cardmarket y TCGplayer actualizados a diario. El precio por estado es una
         estimación de ArtDeck a partir de la tendencia de Cardmarket.
       </Muted>
-      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 0.4</Muted>
+      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 0.5</Muted>
     </ScrollView>
   );
 }

@@ -3,12 +3,12 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { FlatList, Pressable, Text, TextInput, View } from 'react-native';
 import { CardThumb, EmptyState, Loading, Muted, styles } from '@/components/ui';
-import { useStore } from '@/lib/store';
+import { imageKey, useStore } from '@/lib/store';
 import { fillMissingImages, languageLabel, listSets, searchCards, type CardBrief, type SetBrief } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 
 export default function CatalogScreen() {
-  const { settings, ready } = useStore();
+  const { settings, ready, customImages } = useStore();
   const lang = settings.catalogLang;
   const [sets, setSets] = useState<SetBrief[] | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -72,7 +72,7 @@ export default function CatalogScreen() {
             contentContainerStyle={{ padding: spacing.md }}
             renderItem={({ item }) => (
               <Pressable style={{ flex: 1 / 3, padding: spacing.xs }} onPress={() => router.push(`/card/${lang}/${item.id}`)}>
-                <CardThumb image={item.image} width={105} name={item.name} number={item.localId} />
+                <CardThumb image={customImages[imageKey(lang, item.id)] ?? item.image} width={105} name={item.name} number={item.localId} />
                 <Text numberOfLines={1} style={[styles.muted, { marginTop: 4 }]}>
                   {item.name} · {item.id}
                 </Text>

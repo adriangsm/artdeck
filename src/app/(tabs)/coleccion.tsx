@@ -3,7 +3,7 @@ import { useMemo, useState } from 'react';
 import { Alert, FlatList, Platform, Pressable, Text, View } from 'react-native';
 import { Card, CardThumb, Chip, ChipRow, EmptyState, Muted, styles } from '@/components/ui';
 import { estimatePrice, eur, round2 } from '@/lib/pricing';
-import { useStore } from '@/lib/store';
+import { imageKey, useStore } from '@/lib/store';
 import { languageLabel } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 import type { CollectionItem } from '@/lib/types';
@@ -24,7 +24,7 @@ function confirm(msg: string, onYes: () => void) {
 }
 
 export default function CollectionScreen() {
-  const { collection, removeFromCollection } = useStore();
+  const { collection, removeFromCollection, customImages } = useStore();
   const { details, loading } = useCardDetails(collection);
   const [sort, setSort] = useState<Sort>('recientes');
 
@@ -94,7 +94,7 @@ export default function CollectionScreen() {
               onPress={() => router.push(`/card/${item.lang}/${item.cardId}`)}
               onLongPress={() => confirm(`¿Quitar ${item.name} de tu colección?`, () => removeFromCollection(item.id))}
             >
-              <CardThumb image={item.image} width={48} />
+              <CardThumb image={customImages[imageKey(item.lang, item.cardId)] ?? item.image} width={48} number={item.localId} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.rowTitle} numberOfLines={1}>
                   {item.name}

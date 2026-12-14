@@ -4,7 +4,8 @@ import { useEffect, useMemo, useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 import { Button, Card, Chip, ChipRow, EmptyState, Field, Loading, Muted, SectionTitle, styles } from '@/components/ui';
 import { cardmarketPrice, eur, estimatePrice, shortTermChange } from '@/lib/pricing';
-import { useStore } from '@/lib/store';
+import { photoSupported, pickCardPhoto } from '@/lib/photo';
+import { imageKey, useStore } from '@/lib/store';
 import { cardImageFallback, getCard, imageUrl, languageLabel, type CardDetail, type TcgplayerVariantPrice } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 import { CONDITIONS, FINISHES, type CardRef, type Condition, type Finish, type TransactionKind } from '@/lib/types';
@@ -73,6 +74,16 @@ export default function CardScreen() {
     localId: card.localId,
     image: card.image,
   };
+  const custom = store.customImages[imageKey(lang, card.id)];
+  const shownImage = custom ?? (imageFailed ? undefined : card.image);
+  const onPickPhoto = async () => {
+    try {
+      const dataUrl = await pickCardPhoto();
+      if (dataUrl) await store.setCustomImage(lang, card.id, dataUrl);
+    } catch {
+      // Foto no válida: no hacemos nada.
+    }
+  };
   const cm = cardmarketPrice(card, finish);
   const change = shortTermChange(cm);
   const estimate = estimatePrice(card, finish, condition);
@@ -123,17 +134,45 @@ export default function CardScreen() {
       <Stack.Screen options={{ title: card.name }} />
       <View style={{ alignItems: 'center' }}>
         <View style={{ width: 260, height: 362, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.surfaceAlt }}>
-          {card.image && !imageFailed ? (
-            <Image source={{ uri: imageUrl(card.image, 'high') }} style={{ flex: 1 }} contentFit="contain" transition={200} onError={() => setImageFailed(true)} />
+          {shownImage ? (
+            <Image
+              source={{ uri: imageUrl(shownImage, 'high') }}
+              style={{ flex: 1 }}
+              contentFit="contain"
+              transition={200}
+              onError={() => !custom && setImageFailed(true)}
+            />
           ) : (
             <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: spacing.lg }}>
               <Text style={{ color: colors.text, fontWeight: '700', fontSize: 18, textAlign: 'center' }}>{card.name}</Text>
               <Muted style={{ marginTop: spacing.sm }}>{card.localId}</Muted>
-              <Muted style={{ marginTop: spacing.md, textAlign: 'center' }}>Imagen no disponible todavía en este idioma</Muted>
+              <Muted style={{ marginTop: spacing.md, textAlign: 'center' }}>Esta carta aún no tiene imagen en ninguna base de datos</Muted>
             </View>
           )}
         </View>
-        {imageFromEn && !imageFailed ? <Muted style={{ marginTop: spacing.xs, fontSize: 11 }}>Imagen de la edición en inglés</Muted> : null}
+        {custom ? (
+          <Muted style={{ marginTop: spacing.xs, fontSize: 11 }}>Tu foto</Muted>
+        ) : imageFromEn && !imageFailed ? (
+          <Muted style={{ marginTop: spacing.xs, fontSize: 11 }}>Imagen de la edición en inglés</Muted>
+        ) : null}
+        {photoSupported ? (
+          <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.sm }}>
+            {!shownImage || custom ? (
+              <Text onPress={onPickPhoto} style={{ color: colors.accent, fontWeight: '600' }}>
+                {custom ? 'Cambiar mi foto' : '📷 Poner mi foto'}
+              </Text>
+            ) : (
+              <Text onPress={onPickPhoto} style={{ color: colors.textMuted, fontSize: 12 }}>
+                Usar mi propia foto
+              </Text>
+            )}
+            {custom ? (
+              <Text onPress={() => store.setCustomImage(lang, card.id, undefined)} style={{ color: colors.textMuted }}>
+                Quitar mi foto
+              </Text>
+            ) : null}
+          </View>
+        ) : null}
       </View>
 
       <Text style={{ color: colors.text, fontSize: 22, fontWeight: '800', marginTop: spacing.lg }}>{card.name}</Text>
