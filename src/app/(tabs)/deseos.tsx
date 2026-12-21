@@ -2,17 +2,22 @@ import { router } from 'expo-router';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { CardThumb, EmptyState, Muted, styles } from '@/components/ui';
 import { cardmarketPrice, eur } from '@/lib/pricing';
-import { imageKey, useStore } from '@/lib/store';
+import { useStore } from '@/lib/store';
 import { languageLabel } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 import { cardKey, useCardDetails } from '@/lib/useCardDetails';
 
 export default function WishlistScreen() {
-  const { wishlist, removeFromWishlist, customImages } = useStore();
+  const { wishlist, removeFromWishlist } = useStore();
   const { details } = useCardDetails(wishlist);
 
   if (wishlist.length === 0) {
-    return <EmptyState title="Tu lista de deseos está vacía" hint="Añade cartas desde el Catálogo y pon un precio objetivo para saber cuándo comprar." />;
+    return (
+      <EmptyState
+        title="Tu lista de deseos está vacía"
+        hint="Añade cartas desde el Catálogo y pon un precio objetivo para saber cuándo comprar."
+      />
+    );
   }
 
   const rows = wishlist.map((w) => {
@@ -44,7 +49,7 @@ export default function WishlistScreen() {
             onPress={() => router.push(`/card/${w.lang}/${w.cardId}`)}
             onLongPress={() => removeFromWishlist(w.id)}
           >
-            <CardThumb image={customImages[imageKey(w.lang, w.cardId)] ?? w.image} width={48} number={w.localId} />
+            <CardThumb image={w.image} width={48} number={w.localId} />
             <View style={{ flex: 1 }}>
               <Text style={styles.rowTitle} numberOfLines={1}>
                 {w.name}
@@ -62,3 +67,5 @@ export default function WishlistScreen() {
     </View>
   );
 }
+
+export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';

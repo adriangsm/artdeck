@@ -1,17 +1,37 @@
 import { useState } from 'react';
 import { ScrollView, Text } from 'react-native';
-import { Button, Card, Chip, ChipRow, Muted, SectionTitle, styles } from '@/components/ui';
+import { Button, Card, Chip, ChipRow, Field, Muted, SectionTitle, styles } from '@/components/ui';
 import { backupSupported, exportBackup, pickBackup } from '@/lib/backup';
+import { DEFAULT_THRESHOLD, useAlerts } from '@/lib/alerts';
+import { testServer } from '@/lib/marketData';
 import { useStore } from '@/lib/store';
 import { LANGUAGES } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 
 export default function SettingsScreen() {
-  const { settings, updateSettings, collection, wishlist, transactions, replaceAll, customImages, replaceCustomImages } = useStore();
+  const { settings, updateSettings, collection, wishlist, transactions, replaceAll } = useStore();
+  const { history, mergeHistory } = useAlerts();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [server, setServer] = useState(settings.priceServer ?? '');
+  const [test, setTest] = useState<{ ok: boolean; message: string; sample?: string } | null>(null);
+  const [testing, setTesting] = useState(false);
+
+  const onSaveServer = async () => {
+    const url = server.trim().replace(/\/+$/, '');
+    if (!url) {
+      updateSettings({ priceServer: undefined });
+      setTest({ ok: true, message: 'Servidor quitado' });
+      return;
+    }
+    setTesting(true);
+    const r = await testServer(url);
+    setTesting(false);
+    setTest(r);
+    if (r.ok) updateSettings({ priceServer: url });
+  };
 
   const onExport = async () => {
-    const r = await exportBackup({ collection, wishlist, transactions, settings }, customImages);
+    const r = await exportBackup({ collection, wishlist, transactions, settings }, history);
     if (r !== 'cancelled') setMsg({ ok: true, text: 'Copia creada. Guárdala en Archivos o iCloud.' });
   };
 
@@ -19,13 +39,13 @@ export default function SettingsScreen() {
     try {
       const picked = await pickBackup();
       if (!picked) return;
-      const { data, images } = picked;
+      const { data, history: h } = picked;
       const ok = globalThis.confirm?.(
         `La copia tiene ${data.collection.length} entradas de colección, ${data.wishlist.length} deseos y ${data.transactions.length} movimientos. ¿Sustituir tus datos actuales?`,
       );
       if (ok === false) return;
       replaceAll(data);
-      if (images) replaceCustomImages(images);
+      if (h) await mergeHistory(h);
       setMsg({ ok: true, text: 'Copia restaurada.' });
     } catch (e) {
       setMsg({ ok: false, text: e instanceof Error ? e.message : 'No se pudo leer el archivo' });
@@ -40,14 +60,56 @@ export default function SettingsScreen() {
       </Muted>
       <ChipRow>
         {LANGUAGES.map((l) => (
-          <Chip key={l.code} label={l.label} active={settings.catalogLang === l.code} onPress={() => updateSettings({ catalogLang: l.code })} />
+          <Chip
+            key={l.code}
+            label={l.label}
+            active={settings.catalogLang === l.code}
+            onPress={() => updateSettings({ catalogLang: l.code })}
+          />
         ))}
       </ChipRow>
+
+      <SectionTitle>Alertas de precio</SectionTitle>
+      <Muted style={{ marginBottom: spacing.sm }}>Avisarme si una carta de mi colección sube o baja en una semana más de:</Muted>
+      <ChipRow>
+        {[5, 10, 15, 25, 50].map((n) => (
+          <Chip
+            key={n}
+            label={`${n} %`}
+            active={(settings.alertThreshold ?? DEFAULT_THRESHOLD) === n}
+            onPress={() => updateSettings({ alertThreshold: n })}
+          />
+        ))}
+      </ChipRow>
+
+      <SectionTitle>Servidor de precios</SectionTitle>
+      <Card>
+        <Muted style={{ marginBottom: spacing.md }}>
+          Tu servidor gratuito de Cloudflare: da precios por idioma y de cartas gradeadas, hace más fiable el catálogo de One Piece y las
+          imágenes de respaldo, y trae el cambio euro-dólar oficial. La guía (LEEME) explica cómo crearlo.
+        </Muted>
+        <Field
+          label="Dirección del servidor"
+          value={server}
+          onChangeText={setServer}
+          placeholder="https://artdeck-precios.tu-usuario.workers.dev"
+          autoCapitalize="none"
+          autoCorrect={false}
+          keyboardType="url"
+        />
+        <Button label={testing ? 'Comprobando…' : 'Guardar y comprobar'} onPress={onSaveServer} disabled={testing} />
+        {test ? <Text style={{ color: test.ok ? colors.positive : colors.negative, marginTop: spacing.md }}>{test.message}</Text> : null}
+        {test?.sample ? (
+          <Text selectable style={{ color: colors.textMuted, fontSize: 10, marginTop: spacing.sm, fontFamily: 'monospace' }}>
+            {test.sample}
+          </Text>
+        ) : null}
+      </Card>
 
       <SectionTitle>Tus datos</SectionTitle>
       <Card>
         <Text style={{ color: colors.text }}>
-          {collection.length} entradas en la colección · {wishlist.length} deseos · {transactions.length} movimientos · {Object.keys(customImages).length} fotos propias
+          {collection.length} entradas en la colección · {wishlist.length} deseos · {transactions.length} movimientos
         </Text>
         <Muted style={{ marginTop: spacing.sm }}>
           Se guardan solo en este dispositivo. Haz una copia de vez en cuando para no perderlos si borras la app.
@@ -65,10 +127,13 @@ export default function SettingsScreen() {
 
       <SectionTitle>Sobre los precios</SectionTitle>
       <Muted>
-        Catálogo y precios: TCGdex (tcgdex.dev), con datos de Cardmarket y TCGplayer actualizados a diario. El precio por estado es una
-        estimación de ArtDeck a partir de la tendencia de Cardmarket.
+        Pokémon: catálogo y precios de TCGdex (tcgdex.dev), con datos de Cardmarket y TCGplayer actualizados a diario. One Piece:
+        optcgapi.com, con precios de mercado de TCGplayer pasados a euros. El precio por estado es una estimación de ArtDeck a partir de la
+        tendencia. El lector del escáner es Tesseract.js y funciona dentro de tu móvil.
       </Muted>
-      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 0.5</Muted>
+      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 1.0</Muted>
     </ScrollView>
   );
 }
+
+export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';

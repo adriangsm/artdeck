@@ -7,6 +7,12 @@ import type { CollectionItem, Transaction, WishlistItem } from './types';
 
 export interface Settings {
   catalogLang: string;
+  /** Dirección del servidor de precios de ArtDeck (Cloudflare Worker), si lo tienes. */
+  priceServer?: string;
+  /** Avisar si una carta de tu colección sube o baja más de este % en una semana. */
+  alertThreshold?: number;
+  /** Juego que se muestra en el Catálogo. */
+  game?: 'pokemon' | 'onepiece';
 }
 
 export interface UserData {
@@ -49,23 +55,6 @@ export const localRepository: UserDataRepository = {
     await AsyncStorage.setItem(KEY, JSON.stringify(data));
   },
 };
-
-// Fotos propias de cartas (clave "idioma:idCarta" -> imagen JPEG en data URL).
-// Van aparte para no reescribir todas las fotos cada vez que cambia la colección.
-const IMAGES_KEY = 'artdeck:images:v1';
-export type CustomImages = Record<string, string>;
-
-export async function loadCustomImages(): Promise<CustomImages> {
-  try {
-    return JSON.parse((await AsyncStorage.getItem(IMAGES_KEY)) ?? '{}') as CustomImages;
-  } catch {
-    return {};
-  }
-}
-
-export async function saveCustomImages(images: CustomImages): Promise<void> {
-  await AsyncStorage.setItem(IMAGES_KEY, JSON.stringify(images));
-}
 
 export function newId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;

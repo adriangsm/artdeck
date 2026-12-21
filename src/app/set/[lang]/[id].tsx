@@ -2,19 +2,29 @@ import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
 import { CardThumb, Chip, ChipRow, EmptyState, Loading, Muted, styles } from '@/components/ui';
-import { imageKey, useStore } from '@/lib/store';
+import { useStore } from '@/lib/store';
+import { getOpSet, isOnePiece } from '@/lib/onepiece';
 import { fillMissingImages, getSet, type SetDetail } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 
 export default function SetScreen() {
   const { lang, id } = useLocalSearchParams<{ lang: string; id: string }>();
-  const { collection, customImages } = useStore();
+  const { collection } = useStore();
   const [set, setSet] = useState<SetDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'todas' | 'tengo' | 'faltan'>('todas');
 
   useEffect(() => {
     let alive = true;
+    if (isOnePiece(id)) {
+      getOpSet(id.slice(3)).then(
+        ({ set: s, cards }) => alive && setSet({ ...s, cards }),
+        (e: Error) => alive && setError(e.message),
+      );
+      return () => {
+        alive = false;
+      };
+    }
     getSet(lang, id).then(
       async (s) => {
         if (!alive) return;
@@ -29,22 +39,17 @@ export default function SetScreen() {
     };
   }, [lang, id]);
 
-  const owned = useMemo(
-    () => new Set(collection.filter((c) => c.lang === lang).map((c) => c.cardId)),
-    [collection, lang],
-  );
+  const owned = useMemo(() => new Set(collection.filter((c) => c.lang === lang).map((c) => c.cardId)), [collection, lang]);
 
   if (error) return <EmptyState title="No se pudo cargar la expansión" hint={error} />;
   if (!set) return <Loading />;
 
-  const cards = set.cards.filter((c) =>
-    filter === 'todas' ? true : filter === 'tengo' ? owned.has(c.id) : !owned.has(c.id),
-  );
+  const cards = set.cards.filter((c) => (filter === 'todas' ? true : filter === 'tengo' ? owned.has(c.id) : !owned.has(c.id)));
   const ownedCount = set.cards.filter((c) => owned.has(c.id)).length;
 
   return (
     <View style={styles.screen}>
-      <Stack.Screen options={{ title: set.name }} />
+      <Stack.Screen options={{ title: set.name || set.id }} />
       <View style={{ padding: spacing.lg, paddingBottom: 0 }}>
         <Muted>
           {set.serie?.name ? `${set.serie.name} · ` : ''}
@@ -65,7 +70,7 @@ export default function SetScreen() {
         renderItem={({ item }) => (
           <Pressable style={{ flex: 1 / 3, padding: spacing.xs }} onPress={() => router.push(`/card/${lang}/${item.id}`)}>
             <View style={{ opacity: filter === 'todas' && !owned.has(item.id) && ownedCount > 0 ? 0.55 : 1 }}>
-              <CardThumb image={customImages[imageKey(lang, item.id)] ?? item.image} width={105} name={item.name} number={item.localId} />
+              <CardThumb image={item.image} width={105} name={item.name} number={item.localId} />
             </View>
             <Text numberOfLines={1} style={[styles.muted, { marginTop: 4, color: owned.has(item.id) ? colors.accent : colors.textMuted }]}>
               {item.localId} · {item.name}
@@ -76,3 +81,5 @@ export default function SetScreen() {
     </View>
   );
 }
+
+export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';

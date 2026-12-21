@@ -1,6 +1,7 @@
 import { Image } from 'expo-image';
 import { useState, type ReactNode } from 'react';
 import { ActivityIndicator, Pressable, StyleSheet, Text, TextInput, View, type TextInputProps, type ViewStyle } from 'react-native';
+import { CardPlaceholder } from '@/components/CardPlaceholder';
 import { imageUrl } from '@/lib/tcgdex';
 import { colors, radius, spacing } from '@/lib/theme';
 
@@ -90,14 +91,7 @@ export function CardThumb({ image, width = 64, name, number }: { image?: string;
       {uri && !failed ? (
         <Image source={{ uri }} style={StyleSheet.absoluteFill} contentFit="contain" transition={150} onError={() => setFailed(true)} />
       ) : (
-        <View style={{ alignItems: 'center', padding: 4 }}>
-          {name && width >= 80 ? (
-            <Text numberOfLines={3} style={{ color: colors.text, fontSize: 12, fontWeight: '600', textAlign: 'center' }}>
-              {name}
-            </Text>
-          ) : null}
-          <Text style={[styles.muted, { fontSize: width >= 80 ? 11 : 10, marginTop: 2 }]}>{number ?? '?'}</Text>
-        </View>
+        <CardPlaceholder name={name} number={number} size={width >= 80 ? 'small' : 'tiny'} />
       )}
     </View>
   );
@@ -137,7 +131,8 @@ export const styles = StyleSheet.create({
     paddingVertical: 10,
     borderWidth: 1,
     borderColor: colors.border,
-    fontSize: 15,
+    // 16 px evita que el iPhone haga zoom al escribir.
+    fontSize: 16,
   },
   sectionTitle: { color: colors.text, fontSize: 17, fontWeight: '700', marginTop: spacing.lg, marginBottom: spacing.sm },
   muted: { color: colors.textMuted, fontSize: 13 },

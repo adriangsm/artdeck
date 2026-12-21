@@ -2,11 +2,14 @@
 <html lang="es">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover, interactive-widget=resizes-content" />
     <title>%WEB_TITLE%</title>
     <meta name="description" content="Tu colección de cartas Pokémon: catálogo, precios, deseos, compras y ventas." />
     <meta name="theme-color" content="#181A21" />
     <meta name="color-scheme" content="dark" />
+    <!-- Seguridad: la app solo puede cargar código propio y hablar con las fuentes de datos conocidas -->
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://optcgapi.com https://assets.tcgdex.net https://images.pokemontcg.io https://images.scrydex.com; font-src 'self' data:; connect-src 'self' https://api.tcgdex.net https://optcgapi.com https://api.pokemontcg.io https://*.workers.dev; manifest-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'" />
+    <meta name="referrer" content="no-referrer" />
     <!-- Web instalable (pantalla de inicio del iPhone y Android) -->
     <link rel="manifest" href="/artdeck/manifest.webmanifest" />
     <meta name="apple-mobile-web-app-capable" content="yes" />

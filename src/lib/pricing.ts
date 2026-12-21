@@ -17,6 +17,7 @@ export const CONDITION_FACTOR: Record<Condition, number> = {
 
 export interface MarketPrice {
   trend?: number;
+  avg1?: number;
   avg?: number;
   low?: number;
   avg7?: number;
@@ -34,6 +35,7 @@ export function cardmarketPrice(card: CardDetail | undefined, finish: Finish): M
     trend: pick(cm.trend, cm['trend-holo']),
     avg: pick(cm.avg, cm['avg-holo']),
     low: pick(cm.low, cm['low-holo']),
+    avg1: pick(cm.avg1, cm['avg1-holo']),
     avg7: pick(cm.avg7, cm['avg7-holo']),
     avg30: pick(cm.avg30, cm['avg30-holo']),
     updated: cm.updated,

@@ -1,9 +1,9 @@
 import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Alert, FlatList, Platform, Pressable, Text, View } from 'react-native';
-import { Card, CardThumb, Chip, ChipRow, EmptyState, Muted, styles } from '@/components/ui';
+import { Button, Card, CardThumb, Chip, ChipRow, EmptyState, Muted, styles } from '@/components/ui';
 import { estimatePrice, eur, round2 } from '@/lib/pricing';
-import { imageKey, useStore } from '@/lib/store';
+import { useStore } from '@/lib/store';
 import { languageLabel } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 import type { CollectionItem } from '@/lib/types';
@@ -24,7 +24,7 @@ function confirm(msg: string, onYes: () => void) {
 }
 
 export default function CollectionScreen() {
-  const { collection, removeFromCollection, customImages } = useStore();
+  const { collection, removeFromCollection } = useStore();
   const { details, loading } = useCardDetails(collection);
   const [sort, setSort] = useState<Sort>('recientes');
 
@@ -52,7 +52,17 @@ export default function CollectionScreen() {
   }, [collection, details, sort]);
 
   if (collection.length === 0) {
-    return <EmptyState title="Tu colección está vacía" hint="Busca una carta en el Catálogo y pulsa «Añadir a mi colección»." />;
+    return (
+      <View style={styles.screen}>
+        <EmptyState
+          title="Tu colección está vacía"
+          hint="Escanea una carta con la cámara o búscala en el Catálogo y pulsa «Añadir a mi colección»."
+        />
+        <View style={{ padding: spacing.lg }}>
+          <Button label="📷 Escanear una carta" onPress={() => router.push('/escanear')} />
+        </View>
+      </View>
+    );
   }
 
   const pl = totals.value - totals.invested;
@@ -78,6 +88,14 @@ export default function CollectionScreen() {
                 ) : null}
               </View>
             </Card>
+            <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
+              <View style={{ flex: 1 }}>
+                <Button label="📷 Escanear" variant="secondary" onPress={() => router.push('/escanear')} />
+              </View>
+              <View style={{ flex: 1 }}>
+                <Button label="🔍 Pregradear" variant="secondary" onPress={() => router.push('/pregradeo')} />
+              </View>
+            </View>
             <View style={{ height: spacing.md }} />
             <ChipRow>
               <Chip label="Recientes" active={sort === 'recientes'} onPress={() => setSort('recientes')} />
@@ -94,7 +112,7 @@ export default function CollectionScreen() {
               onPress={() => router.push(`/card/${item.lang}/${item.cardId}`)}
               onLongPress={() => confirm(`¿Quitar ${item.name} de tu colección?`, () => removeFromCollection(item.id))}
             >
-              <CardThumb image={customImages[imageKey(item.lang, item.cardId)] ?? item.image} width={48} number={item.localId} />
+              <CardThumb image={item.image} width={48} number={item.localId} />
               <View style={{ flex: 1 }}>
                 <Text style={styles.rowTitle} numberOfLines={1}>
                   {item.name}
@@ -106,6 +124,11 @@ export default function CollectionScreen() {
                   {item.condition} · {item.finish} · x{item.quantity}
                   {item.purchasePrice !== undefined ? ` · pagado ${eur(item.purchasePrice)}` : ''}
                 </Muted>
+                {item.pregrade ? (
+                  <Muted style={{ color: colors.accent }}>
+                    Pregradeo: PSA {item.pregrade.grades.PSA?.replace(/\D*(\d+).*/, '$1') ?? '?'}
+                  </Muted>
+                ) : null}
               </View>
               <Text style={{ color: colors.text, fontWeight: '700' }}>{eur(v)}</Text>
             </Pressable>
@@ -116,3 +139,5 @@ export default function CollectionScreen() {
     </View>
   );
 }
+
+export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';

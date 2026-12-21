@@ -46,6 +46,15 @@ export interface CollectionItem extends CardRef {
   purchasePrice?: number; // EUR por unidad
   notes?: string;
   addedAt: string; // ISO
+  /** Último pregradeo hecho con la app (estimación). */
+  pregrade?: PregradeRecord;
+}
+
+export interface PregradeRecord {
+  date: string; // ISO
+  front: string; // centrado delantero, p. ej. "55/45"
+  back?: string;
+  grades: Record<string, string>; // empresa → nota estimada
 }
 
 export interface WishlistItem extends CardRef {
