@@ -1,7 +1,8 @@
-import { router } from 'expo-router';
+import { router, useLocalSearchParams } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
-import { CameraViewfinder, liveCameraSupported } from '@/components/CameraViewfinder';
+import { CameraViewfinder, CARD_RATIO, liveCameraSupported } from '@/components/CameraViewfinder';
+import { innerCard, keepScanPhoto } from '@/lib/photoHandoff';
 import { Button, Card, CardThumb, Chip, ChipRow, Field, Muted, SectionTitle, styles } from '@/components/ui';
 import { cameraSupported, loadPhoto, pickImage, previewUrl } from '@/lib/imageInput';
 import { warmUpOcr } from '@/lib/ocr';
@@ -12,9 +13,14 @@ import { fillMissingImages, languageLabel, LANGUAGES } from '@/lib/tcgdex';
 import { colors, radius, spacing } from '@/lib/theme';
 
 type Phase = 'idle' | 'camera' | 'reading' | 'searching' | 'done';
+const SCAN_MARGIN = 0.07;
 
 export default function ScanScreen() {
-  const { settings, addToCollection } = useStore();
+  const { settings, addToCollection, collection } = useStore();
+  const { modo } = useLocalSearchParams<{ modo?: string }>();
+  const gradeMode = modo === 'gradear';
+  // Última foto completa (con margen alrededor de la carta) para pasarla al pregradeo.
+  const lastPhoto = useRef<HTMLCanvasElement | null>(null);
   const [lang, setLang] = useState(settings.catalogLang);
   const [phase, setPhase] = useState<Phase>('idle');
   const [status, setStatus] = useState('');
@@ -67,6 +73,17 @@ export default function ScanScreen() {
       if (id !== run.current) return;
       // Foto de la galería: primero se supone que la carta llena la foto; si no
       // sale nada claro, se lee la foto entera.
+      // Cámara: si en la zona del número no sale «número/total», probamos zonas más amplias
+      // (la carta puede no estar del todo dentro del marco).
+      if (framed && !guess.numbers.some((n) => n.total)) {
+        const wide = await readCard(photo, false, setStatus);
+        if (id !== run.current) return;
+        guess = {
+          numbers: mergeNumbers(guess.numbers, wide.numbers),
+          names: [...new Set([...guess.names, ...wide.names])],
+          nameText: `${guess.nameText ?? ''}\n${wide.nameText ?? ''}`,
+        };
+      }
       if (!framed) {
         const asFramed = await readCard(photo, true, setStatus);
         if (id !== run.current) return;
@@ -98,7 +115,9 @@ export default function ScanScreen() {
     const file = await pickImage(false);
     if (!file) return;
     try {
-      process(await loadPhoto(file), false);
+      const photo = await loadPhoto(file);
+      lastPhoto.current = photo;
+      process(photo, false);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'No se pudo leer la foto');
     }
@@ -124,6 +143,15 @@ export default function ScanScreen() {
       return;
     }
     search({ names: name.trim() ? [name.trim()] : [], numbers });
+  }
+
+  function grade(c: ScanCandidate) {
+    if (lastPhoto.current) keepScanPhoto(lastPhoto.current, c.id);
+    const owned = collection.find((x) => x.cardId === c.id && x.lang === lang);
+    router.push({
+      pathname: '/pregradeo',
+      params: { lang, cardId: c.id, name: c.name, foto: lastPhoto.current ? '1' : '0', ...(owned ? { itemId: owned.id } : {}) },
+    });
   }
 
   function quickAdd(c: ScanCandidate) {
@@ -161,7 +189,7 @@ export default function ScanScreen() {
       keyboardShouldPersistTaps="handled"
     >
       <Card>
-        <Text style={styles.rowTitle}>Escanea una carta</Text>
+        <Text style={styles.rowTitle}>{gradeMode ? 'Paso 1 · Escanea la carta' : 'Escanea una carta'}</Text>
         <Muted style={{ marginTop: 6 }}>
           Pon la carta de frente dentro del marco, con buena luz y sin reflejos. ArtDeck lee el nombre y el número (p. ej. 025/198) y te
           propone la carta. La foto no sale de tu móvil.
@@ -177,8 +205,10 @@ export default function ScanScreen() {
         {phase === 'camera' ? (
           <CameraViewfinder
             onCancel={() => setPhase(results ? 'done' : 'idle')}
-            onCapture={(card) => {
-              process(card, true);
+            margin={SCAN_MARGIN}
+            onCapture={(full) => {
+              lastPhoto.current = full;
+              process(innerCard(full, SCAN_MARGIN, CARD_RATIO), true);
             }}
           />
         ) : null}
@@ -231,12 +261,12 @@ export default function ScanScreen() {
         ) : (
           <>
             {matches.length ? <SectionTitle>{matches.length === 1 ? 'Es esta carta' : '¿Cuál de estas es?'}</SectionTitle> : null}
-            <ResultGrid items={matches} lang={lang} added={added} onAdd={quickAdd} />
+            <ResultGrid items={matches} lang={lang} added={added} onAdd={quickAdd} onGrade={gradeMode ? grade : undefined} />
             {others.length ? <SectionTitle>{matches.length ? 'Otras con ese nombre' : 'Cartas con ese nombre'}</SectionTitle> : null}
             {others.length && !matches.length && number.trim() ? (
               <Muted style={{ marginBottom: spacing.sm }}>Ninguna tiene el número {number}: elige la tuya o corrige el número.</Muted>
             ) : null}
-            <ResultGrid items={others} lang={lang} added={added} onAdd={quickAdd} />
+            <ResultGrid items={others} lang={lang} added={added} onAdd={quickAdd} onGrade={gradeMode ? grade : undefined} />
             <Button label="📷 Escanear otra carta" onPress={fromCamera} />
           </>
         )
@@ -264,11 +294,14 @@ function ResultGrid({
   lang,
   added,
   onAdd,
+  onGrade,
 }: {
   items: ScanCandidate[];
   lang: string;
   added: Record<string, number>;
   onAdd: (c: ScanCandidate) => void;
+  /** En modo «Escanear y gradear», el botón principal lleva al pregradeo. */
+  onGrade?: (c: ScanCandidate) => void;
 }) {
   return (
     <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginHorizontal: -spacing.xs }}>
@@ -283,6 +316,15 @@ function ResultGrid({
               {c.setName} · {c.localId}
             </Text>
           </Pressable>
+          {onGrade ? (
+            <Pressable
+              onPress={() => onGrade(c)}
+              accessibilityLabel={`Pregradear ${c.name}`}
+              style={{ marginTop: 4, paddingVertical: 6, borderRadius: radius.sm, alignItems: 'center', backgroundColor: colors.accent }}
+            >
+              <Text style={{ color: '#111', fontWeight: '700', fontSize: 12 }}>Pregradear →</Text>
+            </Pressable>
+          ) : null}
           <Pressable
             onPress={() => onAdd(c)}
             style={{
@@ -290,10 +332,10 @@ function ResultGrid({
               paddingVertical: 6,
               borderRadius: radius.sm,
               alignItems: 'center',
-              backgroundColor: added[c.id] ? colors.surfaceAlt : colors.accent,
+              backgroundColor: added[c.id] || onGrade ? colors.surfaceAlt : colors.accent,
             }}
           >
-            <Text style={{ color: added[c.id] ? colors.positive : '#111', fontWeight: '700', fontSize: 12 }}>
+            <Text style={{ color: added[c.id] ? colors.positive : onGrade ? colors.text : '#111', fontWeight: '700', fontSize: 12 }}>
               {added[c.id] ? `Añadida ×${added[c.id]}` : '+ Colección'}
             </Text>
           </Pressable>

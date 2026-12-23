@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { CollectionItem, Transaction, WishlistItem } from './types';
+import type { CollectionItem, SealedItem, Transaction, WishlistItem } from './types';
 
 // Capa de datos del usuario. Hoy guarda todo en el móvil (AsyncStorage).
 // Para lanzar la app con cuentas de usuario, basta con escribir otra
@@ -13,12 +13,15 @@ export interface Settings {
   alertThreshold?: number;
   /** Juego que se muestra en el Catálogo. */
   game?: 'pokemon' | 'onepiece';
+  /** IA preferida, si tu servidor tiene alguna configurada. */
+  aiProvider?: 'cloudflare' | 'claude';
 }
 
 export interface UserData {
   collection: CollectionItem[];
   wishlist: WishlistItem[];
   transactions: Transaction[];
+  sealed: SealedItem[];
   settings: Settings;
 }
 
@@ -26,6 +29,7 @@ export const DEFAULT_DATA: UserData = {
   collection: [],
   wishlist: [],
   transactions: [],
+  sealed: [],
   settings: { catalogLang: 'es' },
 };
 

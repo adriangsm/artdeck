@@ -1,27 +1,31 @@
 import { useLocalSearchParams } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { CameraViewfinder, liveCameraSupported } from '@/components/CameraViewfinder';
 import { CenteringEditor } from '@/components/CenteringEditor';
-import { MarketPanel } from '@/components/MarketPanel';
+import { AiGradeCard } from '@/components/AiGradeCard';
+import { GradeValues } from '@/components/GradeValues';
 import { Button, Card, Muted, SectionTitle, styles } from '@/components/ui';
 import { autoDetect, measure, type CenteringLines } from '@/lib/centering';
 import { CONDITION_OPTIONS, estimateGrades, formatCentering, gradeText, type Aspect } from '@/lib/grading';
 import { cameraSupported, loadPhoto, pickImage, previewUrl } from '@/lib/imageInput';
+import { takeScanPhoto } from '@/lib/photoHandoff';
 import { useStore } from '@/lib/store';
 import { colors, radius, spacing } from '@/lib/theme';
+import { detectWhitening, ZONE_LABELS, type WhiteningResult, type Zone } from '@/lib/whitening';
 
 interface Side {
   uri: string;
   aspect: number;
   lines: CenteringLines;
+  photo: HTMLCanvasElement;
 }
 
 type Step = 'front' | 'back' | 'condition' | 'result';
 const MARGIN = 0.07;
 
 export default function PregradeScreen() {
-  const params = useLocalSearchParams<{ lang?: string; cardId?: string; name?: string; itemId?: string }>();
+  const params = useLocalSearchParams<{ lang?: string; cardId?: string; name?: string; itemId?: string; foto?: string }>();
   const { collection, updateCollectionItem } = useStore();
   const [step, setStep] = useState<Step>('front');
   const [front, setFront] = useState<Side | null>(null);
@@ -30,12 +34,45 @@ export default function PregradeScreen() {
   const [cond, setCond] = useState<Partial<Record<Aspect, number>>>({});
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [fromScan, setFromScan] = useState(false);
+  const [autoCond, setAutoCond] = useState<Partial<Record<Aspect, number>>>({});
   const item = params.itemId ? collection.find((c) => c.id === params.itemId) : undefined;
 
   async function applyPhoto(which: 'front' | 'back', photo: HTMLCanvasElement) {
-    const side: Side = { uri: previewUrl(photo, 1400), aspect: photo.height / photo.width, lines: autoDetect(photo) };
+    const side: Side = { uri: previewUrl(photo, 1400), aspect: photo.height / photo.width, lines: autoDetect(photo), photo };
     (which === 'front' ? setFront : setBack)(side);
     setCamera(null);
+    if (which === 'front') setFromScan(false);
+  }
+
+  // Viene del escáner: la foto de la carta ya está hecha, no hace falta repetirla.
+  useEffect(() => {
+    if (params.foto !== '1' || !params.cardId) return;
+    const photo = takeScanPhoto(params.cardId);
+    if (!photo) return;
+    applyPhoto('front', photo);
+    setFromScan(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [params.foto, params.cardId]);
+
+  // Blanqueo medido en la foto del reverso (con las líneas exteriores ya ajustadas).
+  const whitening = useMemo<WhiteningResult | null>(() => {
+    if (!back) return null;
+    try {
+      return detectWhitening(back.photo, back.lines);
+    } catch {
+      return null;
+    }
+  }, [back]);
+
+  function toCondition() {
+    // Propone esquinas y bordes según la foto, sin pisar lo que ya hayas elegido tú.
+    if (whitening?.usable) {
+      const proposal = { corners: whitening.corners, edges: whitening.edges };
+      setAutoCond(proposal);
+      setCond((c) => ({ corners: c.corners ?? proposal.corners, edges: c.edges ?? proposal.edges, surface: c.surface }));
+    }
+    setStep('condition');
   }
 
   async function gallery(which: 'front' | 'back') {
@@ -136,6 +173,11 @@ export default function PregradeScreen() {
           <Muted style={{ marginBottom: spacing.md }}>
             Pon la carta sobre una superficie lisa y oscura, haz la foto desde arriba, recta y sin funda (o en funda fina sin reflejos).
           </Muted>
+          {fromScan ? (
+            <Muted style={{ marginBottom: spacing.sm, color: colors.accent }}>
+              Usamos la foto del escáner. Revisa que las líneas estén bien o repite la foto si salió torcida.
+            </Muted>
+          ) : null}
           {sideBlock('front')}
           {front ? <Button label="Siguiente: reverso" onPress={() => setStep('back')} /> : null}
         </>
@@ -146,11 +188,7 @@ export default function PregradeScreen() {
           <SectionTitle>2 · Centrado trasero (recomendado)</SectionTitle>
           <Muted style={{ marginBottom: spacing.md }}>El reverso también cuenta. Si no lo mides, se supone que está bien centrado.</Muted>
           {sideBlock('back')}
-          <Button
-            label={back ? 'Siguiente: estado' : 'Saltar este paso'}
-            variant={back ? 'primary' : 'secondary'}
-            onPress={() => setStep('condition')}
-          />
+          <Button label={back ? 'Siguiente: estado' : 'Saltar este paso'} variant={back ? 'primary' : 'secondary'} onPress={toCondition} />
         </>
       ) : null}
 
@@ -158,6 +196,8 @@ export default function PregradeScreen() {
         <>
           <SectionTitle>3 · Estado de la carta</SectionTitle>
           <Muted style={{ marginBottom: spacing.sm }}>Sé exigente: los evaluadores miran con lupa y luz rasante.</Muted>
+          <WhiteningCard result={whitening} hasBack={!!back} />
+          {front ? <AiGradeCard front={front.photo} back={back?.photo} onApply={(c) => setCond(c)} /> : null}
           {(Object.keys(CONDITION_OPTIONS) as Aspect[]).map((a) => (
             <Card key={a} style={{ marginBottom: spacing.md }}>
               <Text style={styles.rowTitle}>{CONDITION_OPTIONS[a].title}</Text>
@@ -177,7 +217,10 @@ export default function PregradeScreen() {
                       backgroundColor: active ? 'rgba(245,197,66,0.12)' : 'transparent',
                     }}
                   >
-                    <Text style={{ color: active ? colors.accent : colors.text, fontWeight: '600' }}>{o.label}</Text>
+                    <Text style={{ color: active ? colors.accent : colors.text, fontWeight: '600' }}>
+                      {o.label}
+                      {autoCond[a] === o.value ? <Text style={{ fontSize: 11, color: colors.textMuted }}> · según la foto</Text> : null}
+                    </Text>
                     {o.hint ? <Text style={styles.muted}>{o.hint}</Text> : null}
                   </Pressable>
                 );
@@ -254,8 +297,8 @@ export default function PregradeScreen() {
 
           {params.lang && params.cardId ? (
             <>
-              <SectionTitle>¿Cuánto vale gradeada?</SectionTitle>
-              <MarketPanel lang={params.lang} cardId={params.cardId} />
+              <SectionTitle>¿Cuánto vale en esa nota?</SectionTitle>
+              <GradeValues lang={params.lang} cardId={params.cardId} estimates={estimates} />
             </>
           ) : null}
 
@@ -266,6 +309,7 @@ export default function PregradeScreen() {
               setFront(null);
               setBack(null);
               setCond({});
+              setAutoCond({});
               setSaved(false);
               setStep('front');
             }}
@@ -299,3 +343,40 @@ function Steps({ step, onStep }: { step: Step; onStep: (s: Step) => void }) {
 }
 
 export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';
+
+function WhiteningCard({ result, hasBack }: { result: WhiteningResult | null; hasBack: boolean }) {
+  if (!hasBack) {
+    return (
+      <Card style={{ marginBottom: spacing.md }}>
+        <Muted>Consejo: si haces la foto del reverso, la app mide el blanqueo de esquinas y bordes y te propone una nota.</Muted>
+      </Card>
+    );
+  }
+  if (!result) return null;
+  if (!result.usable) {
+    return (
+      <Card style={{ marginBottom: spacing.md }}>
+        <Text style={styles.rowTitle}>Medición del reverso</Text>
+        <Muted style={{ marginTop: 4 }}>{result.reason}</Muted>
+      </Card>
+    );
+  }
+  const worst = (Object.keys(result.zones) as Zone[])
+    .filter((z) => result.zones[z] >= 0.5)
+    .sort((a, b) => result.zones[b] - result.zones[a])
+    .slice(0, 3);
+  return (
+    <Card style={{ marginBottom: spacing.md }}>
+      <Text style={styles.rowTitle}>Medición del reverso</Text>
+      <Muted style={{ marginTop: 4 }}>
+        {worst.length === 0
+          ? 'No se ve blanqueo en los cantos del reverso.'
+          : `Más blanqueo en: ${worst.map((z) => `${ZONE_LABELS[z].toLowerCase()} (${result.zones[z].toFixed(1).replace('.', ',')} %)`).join(', ')}.`}
+      </Muted>
+      <Muted style={{ marginTop: 4, fontSize: 11 }}>
+        Hemos marcado esquinas y bordes según la foto. Es una medición orientativa: una mota de polvo o un reflejo cuentan como blanqueo, y
+        el desgaste del anverso no se mide. Revisa la carta con luz y corrígelo si no coincide.
+      </Muted>
+    </Card>
+  );
+}

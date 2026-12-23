@@ -11,7 +11,7 @@ import { PriceChart } from '@/components/PriceChart';
 import { useAlerts } from '@/lib/alerts';
 import { chartPoints } from '@/lib/history';
 import { fxInfo, getOpRaw, isOnePiece, type OpRawCard } from '@/lib/onepiece';
-import { cardFallbacks, getCard, imageUrl, languageLabel, type CardDetail, type TcgplayerVariantPrice } from '@/lib/tcgdex';
+import { cardFallbacks, getCard, imageUrl, languageLabel, LANGUAGES, type CardDetail, type TcgplayerVariantPrice } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 import { CONDITIONS, FINISHES, type CardRef, type Condition, type Finish, type TransactionKind } from '@/lib/types';
 
@@ -173,6 +173,8 @@ export default function CardScreen() {
         </Muted>
       ) : null}
 
+      {!op ? <LanguageSwitch lang={lang} cardId={card.id} /> : null}
+
       {op && opInfo ? <OnePieceInfo info={opInfo} /> : null}
 
       {!op ? (
@@ -239,14 +241,7 @@ export default function CardScreen() {
         </>
       ) : null}
 
-      {!op ? (
-        <>
-          <SectionTitle>Por idioma y por grado</SectionTitle>
-          <MarketPanel lang={lang} cardId={card.id} />
-        </>
-      ) : null}
-
-      <SectionTitle>Precio estimado por estado</SectionTitle>
+      <SectionTitle>Precio por estado (sin gradear)</SectionTitle>
       <ChipRow>
         {CONDITIONS.map((c) => (
           <Chip key={c.code} label={c.code} active={condition === c.code} onPress={() => setCondition(c.code)} />
@@ -256,6 +251,13 @@ export default function CardScreen() {
         <Text style={{ color: colors.text, fontSize: 20, fontWeight: '700' }}>{eur(estimate)}</Text>
         <Muted>{CONDITIONS.find((c) => c.code === condition)?.label} · estimación a partir de la tendencia</Muted>
       </Card>
+
+      {!op ? (
+        <>
+          <SectionTitle>Precio por nota (gradeada)</SectionTitle>
+          <MarketPanel lang={lang} cardId={card.id} />
+        </>
+      ) : null}
 
       {saved ? <Text style={{ color: colors.positive, marginTop: spacing.lg, fontWeight: '600' }}>✓ {saved}</Text> : null}
 
@@ -419,3 +421,42 @@ function PriceCell({ label, value }: { label: string; value: string }) {
 }
 
 export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';
+
+const SHORT: Record<string, string> = { 'pt-br': 'PT', 'zh-tw': 'ZH-TW', 'zh-cn': 'ZH-CN' };
+
+/** Cambia el idioma de esta carta sin tocar Ajustes. Si no existe en ese idioma, lo dice. */
+function LanguageSwitch({ lang, cardId }: { lang: string; cardId: string }) {
+  const [checking, setChecking] = useState<string | null>(null);
+  const [missing, setMissing] = useState<string[]>([]);
+  const go = async (code: string) => {
+    if (code === lang || checking) return;
+    setChecking(code);
+    try {
+      await getCard(code, cardId);
+      router.replace(`/card/${code}/${encodeURIComponent(cardId)}`);
+    } catch {
+      setMissing((m) => [...m, code]);
+    } finally {
+      setChecking(null);
+    }
+  };
+  const lastMissing = missing[missing.length - 1];
+  return (
+    <View style={{ marginTop: spacing.md }}>
+      <Text style={{ color: colors.textMuted, fontSize: 12, fontWeight: '700', marginBottom: 4 }}>IDIOMA DE LA CARTA</Text>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 6 }}>
+        {LANGUAGES.filter((l) => !missing.includes(l.code)).map((l) => (
+          <Chip
+            key={l.code}
+            label={checking === l.code ? '…' : (SHORT[l.code] ?? l.code.toUpperCase())}
+            active={l.code === lang}
+            onPress={() => go(l.code)}
+          />
+        ))}
+      </ScrollView>
+      {lastMissing ? (
+        <Muted style={{ marginTop: 4, fontSize: 11 }}>Esta carta no existe en {languageLabel(lastMissing)} con este número.</Muted>
+      ) : null}
+    </View>
+  );
+}

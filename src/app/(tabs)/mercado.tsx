@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
+import { AnalystChat } from '@/components/AnalystChat';
 import { Card, CardThumb, Chip, ChipRow, Muted, SectionTitle, styles } from '@/components/ui';
 import { useAlerts } from '@/lib/alerts';
 import { analyze, setMovers, SIGNAL_TEXT, type Insight, type Momentum, type Position, type SetMover } from '@/lib/analyst';
@@ -77,6 +78,7 @@ export default function MarketScreen() {
           ) : (
             report.insights.slice(0, 12).map((i) => <InsightRow key={i.id} insight={i} />)
           )}
+          <AnalystChat report={report} />
 
           {report.gainers.length || report.losers.length ? (
             <>

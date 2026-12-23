@@ -35,6 +35,8 @@ export default function RootLayout() {
           <Stack.Screen name="alertas" options={{ title: 'Alertas de precio' }} />
           <Stack.Screen name="escanear" options={{ title: 'Escanear carta' }} />
           <Stack.Screen name="pregradeo" options={{ title: 'Pregradeo' }} />
+          <Stack.Screen name="pieza/[id]" options={{ title: 'En tu colección' }} />
+          <Stack.Screen name="sellado" options={{ title: 'Producto sellado' }} />
         </Stack>
       </AlertsProvider>
     </StoreProvider>

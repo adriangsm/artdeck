@@ -22,7 +22,19 @@ export interface LanguagePrice {
 export class ServerError extends Error {}
 
 const GRADERS = ['psa', 'bgs', 'cgc', 'sgc', 'tag', 'ace'];
-const PRICE_KEYS = ['avg', 'average', 'averagePrice', 'avgPrice', 'median', 'medianPrice', 'marketPrice', 'market', 'price', 'value'];
+const PRICE_KEYS = [
+  'avg',
+  'average',
+  'averagePrice',
+  'avgPrice',
+  'median',
+  'medianPrice',
+  'marketPrice',
+  'market',
+  'smartMarketPrice',
+  'price',
+  'value',
+];
 const COUNT_KEYS = ['count', 'sales', 'salesCount', 'totalSales', 'volume', 'n'];
 
 function num(v: unknown): number | undefined {
@@ -57,6 +69,7 @@ export function extractGraded(root: unknown): GradedPrice[] {
   const add = (grader: string, grade: string, node: unknown) => {
     const price = priceOf(node);
     if (price === undefined) return;
+    grade = grade.replace('_', '.');
     const key = `${grader}-${grade}`;
     if (!found.has(key)) found.set(key, { grader: grader.toUpperCase(), grade, price, sales: countOf(node) });
   };
@@ -69,6 +82,11 @@ export function extractGraded(root: unknown): GradedPrice[] {
           const g = String(r.grader ?? r.company ?? '').toLowerCase();
           const gr = r.grade ?? r.gradeValue;
           if (GRADERS.includes(g) && gr !== undefined) add(g, String(gr), r);
+          // Filas tipo {grade: "psa10"} o {grade: "PSA 10"} (formato de la exportación de PokemonPriceTracker).
+          const combined = String(gr ?? '')
+            .toLowerCase()
+            .match(/^(psa|bgs|cgc|sgc|tag|ace)[\s_-]?(10|9[._]5|9|8[._]5|8|7|6|5|4|3|2|1)$/);
+          if (combined) add(combined[1], combined[2], r);
         }
         walk(item, path, depth + 1);
       }
@@ -77,8 +95,8 @@ export function extractGraded(root: unknown): GradedPrice[] {
     for (const [k, v] of Object.entries(node as Record<string, unknown>)) {
       const joined = [...path.slice(-1), k].join(' ').toLowerCase();
       const m =
-        joined.match(/\b(psa|bgs|cgc|sgc|tag|ace)[\s_-]?(10|9\.5|9|8\.5|8|7|6|5|4|3|2|1)\b/) ??
-        k.toLowerCase().match(/^(psa|bgs|cgc|sgc|tag|ace)[_-]?(10|9\.5|9|8\.5|8|7|6|5|4|3|2|1)$/);
+        joined.match(/\b(psa|bgs|cgc|sgc|tag|ace)[\s_-]?(10|9[._]5|9|8[._]5|8|7|6|5|4|3|2|1)\b/) ??
+        k.toLowerCase().match(/^(psa|bgs|cgc|sgc|tag|ace)[_-]?(10|9[._]5|9|8[._]5|8|7|6|5|4|3|2|1)$/);
       if (m) add(m[1], m[2], v);
       walk(v, [...path, k], depth + 1);
     }

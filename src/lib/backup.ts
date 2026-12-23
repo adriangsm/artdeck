@@ -1,6 +1,7 @@
 import { Platform } from 'react-native';
 import type { PriceHistory } from './history';
 import { DEFAULT_DATA, type UserData } from './storage';
+import { GRADING_COMPANIES, SEALED_KINDS, type SealedItem } from './types';
 
 // Copia de seguridad en un archivo JSON. Importante en la versión web:
 // los datos viven en el navegador del móvil y conviene guardarlos aparte.
@@ -57,6 +58,7 @@ export function pickBackup(): Promise<{ data: UserData; history?: PriceHistory }
             collection: cleanList(d.collection),
             wishlist: cleanList(d.wishlist),
             transactions: cleanList(d.transactions),
+            sealed: cleanSealed(d.sealed),
             settings: cleanSettings(d.settings),
           },
           history: cleanHistory(parsed.history),
@@ -105,7 +107,70 @@ function cleanList<T>(list: unknown): T[] {
     if ('quantity' in r) item.quantity = Math.max(1, Math.round(num(r.quantity) ?? 1));
     if ('notes' in r) item.notes = str(r.notes, 1000);
     if ('counterparty' in r) item.counterparty = str(r.counterparty, 120);
+    if ('binder' in r) item.binder = str(r.binder, 60);
+    if ('forTrade' in r) item.forTrade = r.forTrade === true;
+    if ('graded' in r) item.graded = cleanGraded(r.graded);
+    if ('pregrade' in r) item.pregrade = cleanPregrade(r.pregrade);
     out.push(item as T);
+  }
+  return out;
+}
+
+function cleanGraded(g: unknown) {
+  if (!g || typeof g !== 'object') return undefined;
+  const r = g as Record<string, unknown>;
+  const company = str(r.company, 10);
+  const grade = str(r.grade, 6);
+  if (!company || !(GRADING_COMPANIES as readonly string[]).includes(company) || !grade || !/^\d{1,2}(\.5)?$/.test(grade)) return undefined;
+  const cert = str(r.cert, 20);
+  return {
+    company,
+    grade,
+    cert: cert && /^[A-Za-z0-9-]+$/.test(cert) ? cert : undefined,
+    value: num(r.value),
+    valueDate: str(r.valueDate, 30),
+  };
+}
+
+function cleanPregrade(p: unknown) {
+  if (!p || typeof p !== 'object') return undefined;
+  const r = p as Record<string, unknown>;
+  const grades: Record<string, string> = {};
+  if (r.grades && typeof r.grades === 'object') {
+    for (const [k, v] of Object.entries(r.grades as Record<string, unknown>).slice(0, 10)) {
+      const t = str(v, 30);
+      if (/^[A-Z]{2,4}$/.test(k) && t) grades[k] = t;
+    }
+  }
+  const date = str(r.date, 30);
+  const front = str(r.front, 10);
+  if (!date || !front) return undefined;
+  return { date, front, back: str(r.back, 10), grades };
+}
+
+function cleanSealed(list: unknown): SealedItem[] {
+  if (!Array.isArray(list)) return [];
+  const kinds = SEALED_KINDS.map((k) => k.code as string);
+  const out: SealedItem[] = [];
+  for (const raw of list.slice(0, MAX_ITEMS)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Record<string, unknown>;
+    const id = str(r.id, 60);
+    const name = str(r.name, 200);
+    if (!id || !name) continue;
+    out.push({
+      id,
+      name,
+      game: r.game === 'onepiece' ? 'onepiece' : 'pokemon',
+      lang: str(r.lang, 10) && /^[a-z-]{2,6}$/.test(String(r.lang)) ? String(r.lang) : 'es',
+      kind: (kinds.includes(String(r.kind)) ? r.kind : 'otro') as SealedItem['kind'],
+      quantity: Math.max(1, Math.round(num(r.quantity) ?? 1)),
+      purchasePrice: num(r.purchasePrice),
+      marketPrice: num(r.marketPrice),
+      priceDate: str(r.priceDate, 30),
+      notes: str(r.notes, 1000),
+      addedAt: str(r.addedAt, 30) ?? new Date().toISOString(),
+    });
   }
   return out;
 }
@@ -118,6 +183,7 @@ function cleanSettings(s: unknown): UserData['settings'] {
     priceServer: str(r.priceServer, 200),
     alertThreshold: num(r.alertThreshold),
     game: r.game === 'onepiece' ? 'onepiece' : 'pokemon',
+    aiProvider: r.aiProvider === 'claude' ? 'claude' : r.aiProvider === 'cloudflare' ? 'cloudflare' : undefined,
   };
 }
 

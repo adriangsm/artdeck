@@ -209,14 +209,37 @@ export async function getCard(lang: string, id: string): Promise<CardDetail> {
   };
 }
 
-export async function searchCards(lang: string, name: string, page = 1): Promise<CardBrief[]> {
-  const q = new URLSearchParams({
-    name: name.trim(),
-    'pagination:page': String(page),
-    'pagination:itemsPerPage': '60',
-  });
+/** Máximo de resultados por búsqueda (las muy genéricas, como «Pikachu», pasan de 200). */
+export const SEARCH_LIMIT = 400;
+
+export async function searchCards(lang: string, name: string, category?: string): Promise<CardBrief[]> {
+  const q = new URLSearchParams({ name: name.trim() });
+  if (category) q.set('category', category);
   const [raw, isPhysical] = await Promise.all([get<CardBrief[]>(lang, `/cards?${q.toString()}`), isPhysicalSetFilter()]);
-  return cleanBriefs(raw).filter((c) => isPhysical(setIdOf(c.id)));
+  return cleanBriefs(raw)
+    .filter((c) => isPhysical(setIdOf(c.id)))
+    .slice(0, SEARCH_LIMIT);
+}
+
+export type CardType = 'pokemon' | 'trainer' | 'energy';
+
+/** Nombre de cada tipo de carta en este idioma («Entrenador», «Dresseur»…), tal y como filtra el catálogo. */
+export async function cardTypeNames(lang: string): Promise<Partial<Record<CardType, string>>> {
+  const list = await get<string[]>(lang, '/categories').catch(() => [] as string[]);
+  const out: Partial<Record<CardType, string>> = {};
+  const plain = (v: string) =>
+    v
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase();
+  for (const v of Array.isArray(list) ? list : []) {
+    if (typeof v !== 'string') continue;
+    const p = plain(v);
+    if (p.startsWith('pok')) out.pokemon = v;
+    else if (p.startsWith('ener')) out.energy = v;
+    else out.trainer = v;
+  }
+  return out;
 }
 
 // --- Imágenes que faltan -------------------------------------------------
@@ -431,4 +454,16 @@ async function loadExternalImages(set: SetDetail): Promise<ExternalTable | null>
     byName.set(n, byName.has(n) ? null : tpl);
   }
   return { byNumber: [...byNumber], byName: [...byName] };
+}
+
+// --- Promos de cada era --------------------------------------------------
+// Las promos de las ETB, colecciones y cajas especiales van en la expansión
+// «Black Star Promos» de su serie (p. ej. SVP para Escarlata y Púrpura).
+
+/** Expansión de promos de la serie a la que pertenece esta expansión (si existe en este idioma). */
+export async function promoSetFor(lang: string, serieId: string, currentSetId: string): Promise<{ id: string; name: string } | null> {
+  const serie = await get<{ sets?: { id: string; name?: string }[] }>(lang, `/series/${encodeURIComponent(serieId)}`).catch(() => null);
+  const sets = Array.isArray(serie?.sets) ? serie.sets : [];
+  const promo = sets.find((x) => x && typeof x.id === 'string' && /promo/i.test(x.name ?? '') && x.id !== currentSetId);
+  return promo ? { id: promo.id, name: promo.name ?? promo.id } : null;
 }

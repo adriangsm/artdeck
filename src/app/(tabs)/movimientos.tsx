@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
-import { Card, CardThumb, Chip, ChipRow, EmptyState, Muted, styles } from '@/components/ui';
+import { Button, Card, CardThumb, Chip, ChipRow, EmptyState, Muted, styles } from '@/components/ui';
+import { shareFile, transactionsCsv } from '@/lib/exportCsv';
 import { eur, round2 } from '@/lib/pricing';
 import { useStore } from '@/lib/store';
 import { colors, spacing } from '@/lib/theme';
@@ -52,7 +53,12 @@ export default function TransactionsScreen() {
                 </View>
               </View>
             </Card>
-            <View style={{ height: spacing.md }} />
+            <Button
+              label="⬇ Exportar a Excel"
+              variant="secondary"
+              onPress={() => shareFile(`artdeck-movimientos-${new Date().toISOString().slice(0, 10)}.csv`, transactionsCsv(list))}
+            />
+            <View style={{ height: spacing.sm }} />
             <ChipRow>
               <Chip label="Todas" active={filter === 'todas'} onPress={() => setFilter('todas')} />
               <Chip label="Compras" active={filter === 'compra'} onPress={() => setFilter('compra')} />

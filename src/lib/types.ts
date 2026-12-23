@@ -48,6 +48,50 @@ export interface CollectionItem extends CardRef {
   addedAt: string; // ISO
   /** Último pregradeo hecho con la app (estimación). */
   pregrade?: PregradeRecord;
+  /** Si ya está gradeada por una empresa (PSA, BGS…). */
+  graded?: GradedInfo;
+  /** Marcada para cambiar o vender. */
+  forTrade?: boolean;
+  /** Carpeta (binder) en la que la guardas. */
+  binder?: string;
+}
+
+export const GRADING_COMPANIES = ['PSA', 'BGS', 'CGC', 'SGC', 'TAG', 'ACE'] as const;
+
+export interface GradedInfo {
+  company: string; // PSA, BGS, CGC…
+  grade: string; // "10", "9.5"…
+  cert?: string; // número de certificado
+  /** Valor en euros según ventas reales (se actualiza a mano desde la ficha). */
+  value?: number;
+  valueDate?: string; // ISO
+}
+
+export type SealedKind = 'etb' | 'caja' | 'sobre' | 'blister' | 'coleccion' | 'lata' | 'otro';
+
+export const SEALED_KINDS: { code: SealedKind; label: string }[] = [
+  { code: 'etb', label: 'Elite Trainer Box' },
+  { code: 'caja', label: 'Caja de sobres' },
+  { code: 'sobre', label: 'Sobre suelto' },
+  { code: 'blister', label: 'Blíster' },
+  { code: 'coleccion', label: 'Colección especial' },
+  { code: 'lata', label: 'Lata' },
+  { code: 'otro', label: 'Otro' },
+];
+
+/** Producto sellado (sin fuente de precios gratuita: el valor lo pones tú). */
+export interface SealedItem {
+  id: string;
+  game: Game;
+  lang: string;
+  name: string;
+  kind: SealedKind;
+  quantity: number;
+  purchasePrice?: number; // EUR por unidad
+  marketPrice?: number; // EUR por unidad, puesto a mano
+  priceDate?: string; // ISO, cuándo actualizaste el valor
+  notes?: string;
+  addedAt: string;
 }
 
 export interface PregradeRecord {

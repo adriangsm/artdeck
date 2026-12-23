@@ -1,15 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ScrollView, Text } from 'react-native';
 import { Button, Card, Chip, ChipRow, Field, Muted, SectionTitle, styles } from '@/components/ui';
 import { backupSupported, exportBackup, pickBackup } from '@/lib/backup';
 import { DEFAULT_THRESHOLD, useAlerts } from '@/lib/alerts';
+import { aiStatus, pickProvider, PROVIDER_LABEL, type AiProvider, type AiStatus } from '@/lib/ai';
 import { testServer } from '@/lib/marketData';
 import { useStore } from '@/lib/store';
 import { LANGUAGES } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 
 export default function SettingsScreen() {
-  const { settings, updateSettings, collection, wishlist, transactions, replaceAll } = useStore();
+  const { settings, updateSettings, collection, wishlist, transactions, replaceAll, sealed } = useStore();
   const { history, mergeHistory } = useAlerts();
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [server, setServer] = useState(settings.priceServer ?? '');
@@ -31,7 +32,7 @@ export default function SettingsScreen() {
   };
 
   const onExport = async () => {
-    const r = await exportBackup({ collection, wishlist, transactions, settings }, history);
+    const r = await exportBackup({ collection, wishlist, transactions, sealed, settings }, history);
     if (r !== 'cancelled') setMsg({ ok: true, text: 'Copia creada. Guárdala en Archivos o iCloud.' });
   };
 
@@ -106,10 +107,13 @@ export default function SettingsScreen() {
         ) : null}
       </Card>
 
+      {settings.priceServer ? <AiSettings /> : null}
+
       <SectionTitle>Tus datos</SectionTitle>
       <Card>
         <Text style={{ color: colors.text }}>
-          {collection.length} entradas en la colección · {wishlist.length} deseos · {transactions.length} movimientos
+          {collection.length} entradas en la colección · {wishlist.length} deseos · {transactions.length} movimientos · {sealed.length}{' '}
+          productos sellados
         </Text>
         <Muted style={{ marginTop: spacing.sm }}>
           Se guardan solo en este dispositivo. Haz una copia de vez en cuando para no perderlos si borras la app.
@@ -131,9 +135,46 @@ export default function SettingsScreen() {
         optcgapi.com, con precios de mercado de TCGplayer pasados a euros. El precio por estado es una estimación de ArtDeck a partir de la
         tendencia. El lector del escáner es Tesseract.js y funciona dentro de tu móvil.
       </Muted>
-      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 1.0</Muted>
+      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 1.1</Muted>
     </ScrollView>
   );
 }
 
 export { ErrorScreen as ErrorBoundary } from '@/components/ErrorScreen';
+
+function AiSettings() {
+  const { settings, updateSettings } = useStore();
+  const [status, setStatus] = useState<AiStatus | null>(null);
+  useEffect(() => {
+    aiStatus().then(setStatus);
+  }, [settings.priceServer]);
+  if (!status) return null;
+  const any = status.cloudflare || status.claude;
+  const current = pickProvider(status, settings.aiProvider);
+  return (
+    <>
+      <SectionTitle>Inteligencia artificial (opcional)</SectionTitle>
+      <Card>
+        {any ? (
+          <>
+            <Muted style={{ marginBottom: spacing.sm }}>
+              Tu servidor tiene IA: verás «Segunda opinión con IA» en el pregradeo y «Pregunta al analista» en Mercado. Elige cuál usar:
+            </Muted>
+            <ChipRow>
+              {(['cloudflare', 'claude'] as AiProvider[])
+                .filter((p) => status[p])
+                .map((p) => (
+                  <Chip key={p} label={PROVIDER_LABEL[p]} active={current === p} onPress={() => updateSettings({ aiProvider: p })} />
+                ))}
+            </ChipRow>
+          </>
+        ) : (
+          <Muted>
+            Tu servidor no tiene IA activada. Es opcional: la app funciona igual. La guía (LEEME) explica cómo activar la IA gratuita de
+            Cloudflare o tu clave de Claude.
+          </Muted>
+        )}
+      </Card>
+    </>
+  );
+}

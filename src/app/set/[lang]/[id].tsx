@@ -1,10 +1,13 @@
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
+import { OptionBar } from '@/components/SortBar';
 import { CardThumb, Chip, ChipRow, EmptyState, Loading, Muted, styles } from '@/components/ui';
+import { cachedPrice, loadPrices, needsPrices, SORT_LABELS, sortCards, type SortKey } from '@/lib/cardSort';
+import { eur } from '@/lib/pricing';
 import { useStore } from '@/lib/store';
 import { getOpSet, isOnePiece } from '@/lib/onepiece';
-import { fillMissingImages, getSet, type SetDetail } from '@/lib/tcgdex';
+import { fillMissingImages, getSet, promoSetFor, type SetDetail } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 
 export default function SetScreen() {
@@ -13,6 +16,24 @@ export default function SetScreen() {
   const [set, setSet] = useState<SetDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [filter, setFilter] = useState<'todas' | 'tengo' | 'faltan'>('todas');
+  const [sort, setSort] = useState<SortKey>('numero');
+  const [prices, setPrices] = useState<Map<string, number | undefined>>(new Map());
+  const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
+  const run = useRef(0);
+  const [promo, setPromo] = useState<{ id: string; name: string } | null>(null);
+
+  useEffect(() => {
+    setPromo(null);
+    if (!set?.serie?.id || isOnePiece(id) || /promo/i.test(set.name ?? '')) return;
+    let alive = true;
+    promoSetFor(lang, set.serie.id, set.id).then(
+      (p) => alive && setPromo(p),
+      () => undefined,
+    );
+    return () => {
+      alive = false;
+    };
+  }, [set?.serie?.id, set?.id, set?.name, lang, id]);
 
   useEffect(() => {
     let alive = true;
@@ -39,12 +60,35 @@ export default function SetScreen() {
     };
   }, [lang, id]);
 
+  useEffect(() => {
+    const r = ++run.current;
+    if (!set || !needsPrices(sort)) {
+      setProgress(null);
+      return;
+    }
+    const priceLang = isOnePiece(id) ? 'en' : lang;
+    setProgress({ done: 0, total: set.cards.length });
+    loadPrices(
+      priceLang,
+      set.cards,
+      (done, total) => r === run.current && setProgress({ done, total }),
+      () => r !== run.current,
+    ).then((p) => {
+      if (r !== run.current) return;
+      setPrices(p);
+      setProgress(null);
+    });
+    // Solo cuando cambia la expansión o el orden (no al rellenar imágenes).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [set?.id, sort, lang]);
+
   const owned = useMemo(() => new Set(collection.filter((c) => c.lang === lang).map((c) => c.cardId)), [collection, lang]);
 
   if (error) return <EmptyState title="No se pudo cargar la expansión" hint={error} />;
   if (!set) return <Loading />;
 
-  const cards = set.cards.filter((c) => (filter === 'todas' ? true : filter === 'tengo' ? owned.has(c.id) : !owned.has(c.id)));
+  const filtered = set.cards.filter((c) => (filter === 'todas' ? true : filter === 'tengo' ? owned.has(c.id) : !owned.has(c.id)));
+  const cards = progress ? filtered : sortCards(filtered, sort, { prices });
   const ownedCount = set.cards.filter((c) => owned.has(c.id)).length;
 
   return (
@@ -55,12 +99,32 @@ export default function SetScreen() {
           {set.serie?.name ? `${set.serie.name} · ` : ''}
           {set.releaseDate ?? ''} · tienes {ownedCount}/{set.cards.length}
         </Muted>
+        {promo ? (
+          <Pressable
+            onPress={() => router.push(`/set/${lang}/${promo.id}`)}
+            style={{ marginTop: spacing.sm, padding: spacing.sm, borderRadius: 10, borderWidth: 1, borderColor: colors.border }}
+          >
+            <Text style={{ color: colors.accent, fontWeight: '700' }}>★ Promos de esta era: {promo.name} →</Text>
+            <Muted style={{ fontSize: 11 }}>Las cartas promo de las ETB, colecciones y cajas especiales van en esta expansión.</Muted>
+          </Pressable>
+        ) : null}
         <View style={{ height: spacing.sm }} />
         <ChipRow>
           <Chip label="Todas" active={filter === 'todas'} onPress={() => setFilter('todas')} />
           <Chip label="Las tengo" active={filter === 'tengo'} onPress={() => setFilter('tengo')} />
           <Chip label="Me faltan" active={filter === 'faltan'} onPress={() => setFilter('faltan')} />
         </ChipRow>
+        <OptionBar
+          label="Ordenar"
+          options={(['numero', 'precioDesc', 'precioAsc', 'nombre'] as SortKey[]).map((k) => ({ key: k, label: SORT_LABELS[k] }))}
+          value={sort}
+          onChange={setSort}
+        />
+        {progress ? (
+          <Muted style={{ marginTop: 4 }}>
+            Cargando precios {progress.done}/{progress.total}…
+          </Muted>
+        ) : null}
       </View>
       <FlatList
         data={cards}
@@ -75,6 +139,11 @@ export default function SetScreen() {
             <Text numberOfLines={1} style={[styles.muted, { marginTop: 4, color: owned.has(item.id) ? colors.accent : colors.textMuted }]}>
               {item.localId} · {item.name}
             </Text>
+            {needsPrices(sort) && cachedPrice(isOnePiece(id) ? 'en' : lang, item.id) !== undefined ? (
+              <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '600' }}>
+                {eur(cachedPrice(isOnePiece(id) ? 'en' : lang, item.id))}
+              </Text>
+            ) : null}
           </Pressable>
         )}
       />

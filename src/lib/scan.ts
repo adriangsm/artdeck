@@ -54,7 +54,8 @@ const PREFIX_RE = new RegExp(`(${PREFIXES.join('|')})$`);
 
 /** Todas las lecturas plausibles de número de carta en el texto, la mejor primero. */
 export function parseNumbers(raw: string): NumberGuess[] {
-  const upper = raw.toUpperCase();
+  // Fuera el año del copyright («©2024 Pokémon…», que el OCR lee como «02024P»): no es el número.
+  const upper = raw.toUpperCase().replace(/(?:[©@]|\b[0O])?(?:19[89]\d|20[0-4]\d)(?=\s*[A-Z])/g, ' ');
   // También sin espacios: el OCR a veces parte "238/191" en "23 8/191".
   const text = `${upper}\n${upper.replace(/\s+/g, '')}`
     .replace(/[|\\]/g, '/')

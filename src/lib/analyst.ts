@@ -131,7 +131,13 @@ export function analyze(
     const p = cardmarketPrice(details[key(item.lang, item.cardId)], item.finish);
     const m = momentum(p, history, item);
     const base = p?.trend ?? p?.avg30 ?? p?.avg;
-    const unit = base !== undefined ? round2(base * CONDITION_FACTOR[item.condition]) : undefined;
+    // Gradeada con valor actualizado: manda ese valor (el de Cardmarket es de la carta sin gradear).
+    const unit =
+      item.graded?.value !== undefined
+        ? item.graded.value
+        : base !== undefined
+          ? round2(base * CONDITION_FACTOR[item.condition])
+          : undefined;
     const value = unit !== undefined ? round2(unit * item.quantity) : undefined;
     const cost = item.purchasePrice !== undefined ? round2(item.purchasePrice * item.quantity) : undefined;
     const pl = value !== undefined && cost !== undefined ? round2(value - cost) : undefined;
