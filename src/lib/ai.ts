@@ -18,14 +18,67 @@ export interface AiStatus {
   claude: boolean;
 }
 
+export type AiZone =
+  | `${'anverso' | 'reverso'}_esquina_${'sup' | 'inf'}_${'izq' | 'der'}`
+  | `${'anverso' | 'reverso'}_borde_${'sup' | 'inf' | 'izq' | 'der'}`
+  | `${'anverso' | 'reverso'}_superficie`;
+
+export type RetakePhoto = 'anverso' | 'reverso' | 'esquinas' | 'rasante';
+
 export interface AiGrade {
   esquinas: number;
   bordes: number;
   superficie: number;
   defectos: string[];
+  /** Defectos por zona (servidores antiguos no lo envían). */
+  zonas?: { zona: AiZone; nota: number; defecto: string }[];
+  peorDefecto?: string;
+  repetir?: { foto: RetakePhoto; motivo: string }[];
   confianza: 'baja' | 'media' | 'alta';
   comentario: string;
   proveedor: AiProvider;
+}
+
+export const RETAKE_LABEL: Record<RetakePhoto, string> = {
+  anverso: 'Foto del anverso',
+  reverso: 'Foto del reverso',
+  esquinas: 'Primeros planos de las esquinas',
+  rasante: 'Foto con luz rasante',
+};
+
+/** Primeros planos y luz rasante en una sola imagen, con la etiqueta de cada uno. */
+export function composeDetails(tiles: { label: string; photo: HTMLCanvasElement }[]): string | undefined {
+  if (!tiles.length) return undefined;
+  const cols = Math.min(4, tiles.length);
+  const rows = Math.ceil(tiles.length / cols);
+  const T = 380;
+  const lab = 34;
+  const c = document.createElement('canvas');
+  c.width = cols * T;
+  c.height = rows * (T + lab);
+  const ctx = c.getContext('2d')!;
+  ctx.fillStyle = '#000';
+  ctx.fillRect(0, 0, c.width, c.height);
+  tiles.forEach((t, i) => {
+    const x = (i % cols) * T;
+    const y = Math.floor(i / cols) * (T + lab);
+    const k = Math.min(T / t.photo.width, T / t.photo.height);
+    const w = t.photo.width * k;
+    const h = t.photo.height * k;
+    ctx.drawImage(t.photo, x + (T - w) / 2, y + lab + (T - h) / 2, w, h);
+    ctx.fillStyle = '#fff';
+    ctx.font = 'bold 22px sans-serif';
+    ctx.fillText(t.label, x + 8, y + 25);
+  });
+  const k = Math.min(1, 1600 / Math.max(c.width, c.height));
+  if (k < 1) {
+    const s = document.createElement('canvas');
+    s.width = Math.round(c.width * k);
+    s.height = Math.round(c.height * k);
+    s.getContext('2d')!.drawImage(c, 0, 0, s.width, s.height);
+    return s.toDataURL('image/jpeg', 0.8);
+  }
+  return c.toDataURL('image/jpeg', 0.8);
 }
 
 export class AiError extends Error {
@@ -99,12 +152,8 @@ export function composeForAi(front: HTMLCanvasElement, back?: HTMLCanvasElement)
   return c.toDataURL('image/jpeg', 0.85);
 }
 
-export function aiPregrade(provider: AiProvider, image: string): Promise<AiGrade> {
-  return post<AiGrade>('/ia/pregradeo', { proveedor: provider, imagen: image });
-}
-
-export function acceptCloudflareLicense(): Promise<{ ok: boolean }> {
-  return post('/ia/licencia', {});
+export function aiPregrade(provider: AiProvider, image: string, details?: string): Promise<AiGrade> {
+  return post<AiGrade>('/ia/pregradeo', { proveedor: provider, imagen: image, ...(details ? { detalles: details } : {}) });
 }
 
 export async function aiAnalyst(provider: AiProvider, question: string, context: string): Promise<string> {
@@ -138,4 +187,28 @@ export function reportContext(report: Report): string {
 
 function fmtPct(n?: number) {
   return n === undefined ? 's/d' : `${n > 0 ? '+' : ''}${Math.round(n)} %`;
+}
+
+export interface AiIdentity {
+  juego: 'pokemon' | 'onepiece' | 'otro';
+  nombre: string;
+  nombreIngles: string;
+  numero: string;
+  expansion: string;
+  idioma: string;
+  proveedor: AiProvider;
+}
+
+/** Foto de la carta reducida para identificarla (lado mayor ≤ 1200 px). */
+export function photoForAi(src: HTMLCanvasElement): string {
+  const k = Math.min(1, 1200 / Math.max(src.width, src.height));
+  const c = document.createElement('canvas');
+  c.width = Math.round(src.width * k);
+  c.height = Math.round(src.height * k);
+  c.getContext('2d')!.drawImage(src, 0, 0, c.width, c.height);
+  return c.toDataURL('image/jpeg', 0.85);
+}
+
+export function aiIdentify(provider: AiProvider, image: string): Promise<AiIdentity> {
+  return post<AiIdentity>('/ia/identificar', { proveedor: provider, imagen: image });
 }

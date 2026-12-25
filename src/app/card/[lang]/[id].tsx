@@ -1,7 +1,8 @@
 import { Image } from 'expo-image';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
-import { ScrollView, Text, View } from 'react-native';
+import { Pressable, ScrollView, Text, View } from 'react-native';
+import { HoloCardViewer, isShiny } from '@/components/HoloCard';
 import { Button, Card, Chip, ChipRow, EmptyState, Field, Loading, Muted, SectionTitle, styles } from '@/components/ui';
 import { cardmarketPrice, eur, estimatePrice, shortTermChange } from '@/lib/pricing';
 import { useStore } from '@/lib/store';
@@ -38,6 +39,7 @@ export default function CardScreen() {
   const [saved, setSaved] = useState<string | null>(null);
   const [imageFromEn, setImageFromEn] = useState(false);
   const [imageFailed, setImageFailed] = useState(false);
+  const [viewer, setViewer] = useState(false);
   const [opInfo, setOpInfo] = useState<{ card: OpRawCard; versions: OpRawCard[] } | null>(null);
   const op = isOnePiece(id ?? '');
 
@@ -131,7 +133,11 @@ export default function CardScreen() {
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 60 }}>
       <Stack.Screen options={{ title: card.name }} />
       <View style={{ alignItems: 'center' }}>
-        <View style={{ width: 260, height: 362, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.surfaceAlt }}>
+        <Pressable
+          onPress={() => shownImage && setViewer(true)}
+          accessibilityLabel={shownImage ? 'Ver la carta en grande' : undefined}
+          style={{ width: 260, height: 362, borderRadius: 12, overflow: 'hidden', backgroundColor: colors.surfaceAlt }}
+        >
           {shownImage ? (
             <Image
               source={{ uri: imageUrl(shownImage, 'high') }}
@@ -149,7 +155,18 @@ export default function CardScreen() {
               size="large"
             />
           )}
-        </View>
+        </Pressable>
+        {shownImage ? (
+          <Muted style={{ marginTop: spacing.xs, fontSize: 11 }}>Toca la carta para verla en grande con su brillo</Muted>
+        ) : null}
+        {viewer && shownImage ? (
+          <HoloCardViewer
+            uri={imageUrl(shownImage, 'high') ?? shownImage}
+            name={card.name}
+            shiny={isShiny(card.rarity)}
+            onClose={() => setViewer(false)}
+          />
+        ) : null}
         {imageFromEn && !imageFailed ? <Muted style={{ marginTop: spacing.xs, fontSize: 11 }}>Imagen de la edición en inglés</Muted> : null}
       </View>
 
@@ -285,7 +302,13 @@ export default function CardScreen() {
             onPress={() =>
               router.push({
                 pathname: '/pregradeo',
-                params: { lang, cardId: card.id, name: card.name, ...(owned[0] ? { itemId: owned[0].id } : {}) },
+                params: {
+                  lang,
+                  cardId: card.id,
+                  name: card.name,
+                  ...(card.image ? { image: card.image } : {}),
+                  ...(owned[0] ? { itemId: owned[0].id } : {}),
+                },
               })
             }
           />

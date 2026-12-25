@@ -82,7 +82,33 @@ export default function SetScreen() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [set?.id, sort, lang]);
 
-  const owned = useMemo(() => new Set(collection.filter((c) => c.lang === lang).map((c) => c.cardId)), [collection, lang]);
+  const owned = useMemo(
+    () => new Set(collection.filter((c) => c.lang === lang || isOnePiece(c.cardId)).map((c) => c.cardId)),
+    [collection, lang],
+  );
+  const [missingCost, setMissingCost] = useState<{ total: number; priced: number; missing: number } | 'loading' | null>(null);
+
+  async function costToComplete() {
+    if (!set) return;
+    const missing = set.cards.filter((c) => !owned.has(c.id));
+    setMissingCost('loading');
+    const p = await loadPrices(
+      isOnePiece(id) ? 'en' : lang,
+      missing,
+      () => {},
+      () => false,
+    );
+    let total = 0;
+    let priced = 0;
+    for (const c of missing) {
+      const v = p.get(c.id);
+      if (v !== undefined) {
+        total += v;
+        priced++;
+      }
+    }
+    setMissingCost({ total, priced, missing: missing.length });
+  }
 
   if (error) return <EmptyState title="No se pudo cargar la expansión" hint={error} />;
   if (!set) return <Loading />;
@@ -90,6 +116,12 @@ export default function SetScreen() {
   const filtered = set.cards.filter((c) => (filter === 'todas' ? true : filter === 'tengo' ? owned.has(c.id) : !owned.has(c.id)));
   const cards = progress ? filtered : sortCards(filtered, sort, { prices });
   const ownedCount = set.cards.filter((c) => owned.has(c.id)).length;
+  const pct = set.cards.length ? Math.round((ownedCount / set.cards.length) * 100) : 0;
+  const official = set.cardCount?.official;
+  const officialOwned =
+    !isOnePiece(id) && official && official < set.cards.length
+      ? set.cards.filter((c) => owned.has(c.id) && /^\d+$/.test(c.localId) && Number(c.localId) <= official).length
+      : undefined;
 
   return (
     <View style={styles.screen}>
@@ -97,8 +129,41 @@ export default function SetScreen() {
       <View style={{ padding: spacing.lg, paddingBottom: 0 }}>
         <Muted>
           {set.serie?.name ? `${set.serie.name} · ` : ''}
-          {set.releaseDate ?? ''} · tienes {ownedCount}/{set.cards.length}
+          {set.releaseDate ?? ''}
         </Muted>
+        <View style={{ marginTop: spacing.sm }}>
+          <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+            <Text style={{ color: colors.text, fontWeight: '700' }}>
+              Tienes {ownedCount} de {set.cards.length}
+            </Text>
+            <Text style={{ color: pct >= 100 ? colors.positive : colors.accent, fontWeight: '800' }}>{pct} %</Text>
+          </View>
+          <View style={{ height: 6, borderRadius: 3, backgroundColor: colors.surfaceAlt, overflow: 'hidden', marginTop: 4 }}>
+            <View style={{ width: `${pct}%`, height: 6, backgroundColor: pct >= 100 ? colors.positive : colors.accent }} />
+          </View>
+          {officialOwned !== undefined ? (
+            <Muted style={{ fontSize: 11, marginTop: 2 }}>
+              Set base (sin secretas): {officialOwned}/{set.cardCount.official}
+            </Muted>
+          ) : null}
+          {ownedCount < set.cards.length ? (
+            missingCost === null ? (
+              <Text onPress={costToComplete} style={{ color: colors.accent, fontWeight: '600', marginTop: 4 }}>
+                ¿Cuánto me cuesta completarla? →
+              </Text>
+            ) : missingCost === 'loading' ? (
+              <Muted style={{ marginTop: 4 }}>Sumando precios de las que te faltan…</Muted>
+            ) : (
+              <Muted style={{ marginTop: 4 }}>
+                Te faltan {missingCost.missing}: unos{' '}
+                <Text style={{ color: colors.text, fontWeight: '700' }}>{eur(missingCost.total)}</Text>
+                {missingCost.priced < missingCost.missing ? ` (sin precio: ${missingCost.missing - missingCost.priced})` : ''}
+              </Muted>
+            )
+          ) : (
+            <Text style={{ color: colors.positive, fontWeight: '700', marginTop: 4 }}>🏆 ¡Expansión completa!</Text>
+          )}
+        </View>
         {promo ? (
           <Pressable
             onPress={() => router.push(`/set/${lang}/${promo.id}`)}

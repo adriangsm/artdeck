@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { useEffect } from 'react';
 import { FlatList, Pressable, Text, View } from 'react-native';
+import { PushSettings } from '@/components/PushSettings';
 import { Button, CardThumb, EmptyState, Muted, styles } from '@/components/ui';
 import { DEFAULT_THRESHOLD, useAlerts, type PriceAlert } from '@/lib/alerts';
 import { eur } from '@/lib/pricing';
@@ -36,6 +37,7 @@ export default function AlertsScreen() {
         {checking ? 'Comprobando precios…' : lastCheck ? `Última comprobación: ${new Date(lastCheck).toLocaleString('es-ES')}` : ''}
       </Muted>
       <Button label={checking ? 'Comprobando…' : 'Comprobar ahora'} variant="secondary" onPress={refresh} disabled={checking} />
+      <PushSettings />
     </View>
   );
 

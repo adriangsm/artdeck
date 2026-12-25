@@ -82,6 +82,7 @@ export default function CollectionScreen() {
         <View style={{ padding: spacing.lg }}>
           <Button label="📷 Escanear una carta" onPress={() => router.push('/escanear')} />
           <Button label="⇄ Compras y ventas" variant="secondary" onPress={() => router.push('/movimientos')} />
+          <Button label="❤️ Lista de deseos" variant="secondary" onPress={() => router.push('/deseos')} />
           <Button
             label={`📦 Producto sellado${sealed.length ? ` (${sealed.length})` : ''}`}
             variant="secondary"
@@ -147,9 +148,10 @@ export default function CollectionScreen() {
           />
         </View>
         <View style={{ flex: 1 }}>
-          <Button label="⬇ Exportar a Excel" variant="secondary" onPress={exportCsv} />
+          <Button label="❤️ Deseos" variant="secondary" onPress={() => router.push('/deseos')} />
         </View>
       </View>
+      <Button label="⬇ Exportar a Excel" variant="secondary" onPress={exportCsv} />
       {msg ? <Text style={{ color: colors.positive, marginTop: spacing.xs }}>✓ {msg}</Text> : null}
 
       <View style={{ flexDirection: 'row', backgroundColor: colors.surfaceAlt, borderRadius: 10, padding: 3, marginTop: spacing.md }}>

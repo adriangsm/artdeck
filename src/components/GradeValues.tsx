@@ -5,6 +5,8 @@ import { Button, Card, Muted } from '@/components/ui';
 import type { CompanyEstimate } from '@/lib/grading';
 import { marketByLanguageAndGrade, ServerError, type GradedPrice, type LanguagePrice } from '@/lib/marketData';
 import { isOnePiece, usdPerEur } from '@/lib/onepiece';
+import { feeFor, FEES_DATE, shippingCost, verdict, type Verdict, type WorthIt } from '@/lib/gradingFees';
+import type { Settings } from '@/lib/storage';
 import { useStore } from '@/lib/store';
 import { colors, spacing } from '@/lib/theme';
 
@@ -24,7 +26,26 @@ interface Loaded {
  * Cuánto vale la carta en la nota estimada por cada empresa (ventas reales en eBay,
  * pasadas a euros). Se consulta una vez al llegar al resultado.
  */
-export function GradeValues({ lang, cardId, estimates }: { lang: string; cardId: string; estimates: CompanyEstimate[] }) {
+export interface GradeValuesResult {
+  raw?: number;
+  /** Valor en € a la nota estimada, por empresa. */
+  values: Record<string, number>;
+  best?: WorthIt;
+  verdict: Verdict;
+}
+
+export function GradeValues({
+  lang,
+  cardId,
+  estimates,
+  onValues,
+}: {
+  lang: string;
+  cardId: string;
+  estimates: CompanyEstimate[];
+  /** Se llama cuando hay datos, para guardarlos con el pregradeo. */
+  onValues?: (r: GradeValuesResult) => void;
+}) {
   const { settings } = useStore();
   const [state, setState] = useState<{ loading: boolean; data?: Loaded; error?: string }>({ loading: false });
   const enabled = !!settings.priceServer && !isOnePiece(cardId);
@@ -88,18 +109,126 @@ export function GradeValues({ lang, cardId, estimates }: { lang: string; cardId:
       </Card>
     );
   }
+  return <Values row={row} rate={rate} estimates={estimates} settings={settings} onValues={onValues} />;
+}
+
+function Values({
+  row,
+  rate,
+  estimates,
+  settings,
+  onValues,
+}: {
+  row: LanguagePrice;
+  rate: number;
+  estimates: CompanyEstimate[];
+  settings: Settings;
+  onValues?: (r: GradeValuesResult) => void;
+}) {
   const toEur = (usd: number) => usd / rate;
   const raw = row.price !== undefined ? toEur(row.price) : undefined;
   const byCompany = (id: string) => row.graded.filter((g) => g.grader === id);
-
+  const worth: WorthIt[] = [];
+  const values: Record<string, number> = {};
+  for (const e of estimates) {
+    const all = byCompany(e.company.id);
+    const exact = all.find((g) => g.grade === gradeKey(e));
+    if (!exact) continue;
+    const value = toEur(exact.price);
+    values[e.company.id] = value;
+    const lower = nearest(all, e.grade > 10 ? 10 : e.grade).find((g) => parseFloat(g.grade) < (e.grade > 10 ? 10 : e.grade));
+    const cost = feeFor(settings, e.company.id) + shippingCost(settings);
+    const base = raw ?? 0;
+    worth.push({
+      company: e.company.id,
+      value,
+      valueLower: lower ? toEur(lower.price) : undefined,
+      cost,
+      net: value - base - cost,
+      netLower: lower ? toEur(lower.price) - base - cost : undefined,
+    });
+  }
+  const v = verdict(worth);
+  const key = JSON.stringify([raw, values]);
+  useEffect(() => {
+    onValues?.({ raw, values, best: v.best, verdict: v.verdict });
+    // Solo cuando cambian los datos.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
   return (
-    <Card>
-      <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
-        <Text style={{ color: colors.text, fontWeight: '700' }}>Sin gradear ({row.language.toLowerCase()})</Text>
-        <Text style={{ color: colors.text, fontWeight: '700' }}>{raw !== undefined ? eur(raw) : '—'}</Text>
-      </View>
-      <Muted style={{ fontSize: 11, marginBottom: spacing.sm }}>{row.matched}</Muted>
+    <>
+      <WorthCard v={v} raw={raw} worth={worth} />
+      <Card>
+        <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'baseline' }}>
+          <Text style={{ color: colors.text, fontWeight: '700' }}>Sin gradear ({row.language.toLowerCase()})</Text>
+          <Text style={{ color: colors.text, fontWeight: '700' }}>{raw !== undefined ? eur(raw) : '—'}</Text>
+        </View>
+        <Muted style={{ fontSize: 11, marginBottom: spacing.sm }}>{row.matched}</Muted>
+        <Rows estimates={estimates} raw={raw} byCompany={byCompany} toEur={toEur} />
+        <Muted style={{ fontSize: 11, marginTop: spacing.sm }}>
+          Media de ventas reales en eBay (en dólares, pasada a euros al cambio del BCE).
+        </Muted>
+      </Card>
+    </>
+  );
+}
 
+function WorthCard({ v, raw, worth }: { v: ReturnType<typeof verdict>; raw?: number; worth: WorthIt[] }) {
+  const b = v.best;
+  const title =
+    v.verdict === 'si'
+      ? `✅ Compensa gradearla, mejor en ${b!.company}`
+      : v.verdict === 'justo'
+        ? `🤏 Compensa poco${b ? ` (lo mejor: ${b.company})` : ''}`
+        : v.verdict === 'no'
+          ? '❌ No compensa gradearla'
+          : 'Sin ventas suficientes para decidir';
+  return (
+    <Card style={{ marginBottom: spacing.sm }}>
+      <Text style={{ color: colors.text, fontWeight: '800', fontSize: 16 }}>{title}</Text>
+      {b ? (
+        <Muted style={{ marginTop: 4 }}>
+          {b.company}: vale {eur(b.value)} gradeada{raw !== undefined ? ` frente a ${eur(raw)} sin gradear` : ''}. Gradear y enviar cuesta
+          unos {eur(b.cost)}, así que {b.net >= 0 ? 'ganas' : 'pierdes'} {eur(Math.abs(b.net))}
+          {b.netLower !== undefined
+            ? `. Si saca una nota menos: ${b.netLower >= 0 ? 'ganas' : 'pierdes'} ${eur(Math.abs(b.netLower))}.`
+            : '.'}
+        </Muted>
+      ) : (
+        <Muted style={{ marginTop: 4 }}>No hay ventas de esta carta a las notas estimadas.</Muted>
+      )}
+      {worth.length > 1 ? (
+        <View style={{ marginTop: spacing.sm }}>
+          {[...worth]
+            .sort((a, c) => c.net - a.net)
+            .map((w) => (
+              <View key={w.company} style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Text style={{ color: colors.textMuted }}>{w.company}</Text>
+                <Text style={{ color: w.net >= 0 ? colors.positive : colors.negative, fontWeight: '700' }}>{diffText(w.net)}</Text>
+              </View>
+            ))}
+        </View>
+      ) : null}
+      <Muted style={{ marginTop: spacing.sm, fontSize: 11 }}>
+        Con tarifas de referencia de {FEES_DATE} más envío y seguro. Puedes poner las tuyas en Ajustes › Tarifas de gradeo.
+      </Muted>
+    </Card>
+  );
+}
+
+function Rows({
+  estimates,
+  raw,
+  byCompany,
+  toEur,
+}: {
+  estimates: CompanyEstimate[];
+  raw?: number;
+  byCompany: (id: string) => GradedPrice[];
+  toEur: (usd: number) => number;
+}) {
+  return (
+    <>
       {estimates.map((e) => {
         const all = byCompany(e.company.id);
         const exact = all.find((g) => g.grade === gradeKey(e));
@@ -128,12 +257,7 @@ export function GradeValues({ lang, cardId, estimates }: { lang: string; cardId:
           </View>
         );
       })}
-
-      <Muted style={{ fontSize: 11, marginTop: spacing.sm }}>
-        Media de ventas reales en eBay (en dólares, pasada a euros al cambio del BCE). No incluye lo que cuesta gradear ni el envío: réstalo
-        antes de decidir si te compensa.
-      </Muted>
-    </Card>
+    </>
   );
 }
 

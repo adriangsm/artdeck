@@ -1,10 +1,14 @@
-import { useLocalSearchParams } from 'expo-router';
-import { useEffect, useMemo, useState } from 'react';
+import { router, useLocalSearchParams } from 'expo-router';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { CameraViewfinder, liveCameraSupported } from '@/components/CameraViewfinder';
 import { CenteringEditor } from '@/components/CenteringEditor';
 import { AiGradeCard } from '@/components/AiGradeCard';
-import { GradeValues } from '@/components/GradeValues';
+import { DETAIL_AI_LABELS, DETAIL_LABELS, DetailPhotos, QualityNote, type DetailPhoto, type DetailSlot } from '@/components/DetailPhotos';
+import { GradeValues, type GradeValuesResult } from '@/components/GradeValues';
+import type { AiGrade } from '@/lib/ai';
+import { checkPhoto, type PhotoQuality } from '@/lib/photoQuality';
+import { calibrate, listPregrades, photoToStore, savePregrade, updatePregrade, type Calibration } from '@/lib/pregradeHistory';
 import { Button, Card, Muted, SectionTitle, styles } from '@/components/ui';
 import { autoDetect, measure, type CenteringLines } from '@/lib/centering';
 import { CONDITION_OPTIONS, estimateGrades, formatCentering, gradeText, type Aspect } from '@/lib/grading';
@@ -19,13 +23,14 @@ interface Side {
   aspect: number;
   lines: CenteringLines;
   photo: HTMLCanvasElement;
+  quality: PhotoQuality | null;
 }
 
-type Step = 'front' | 'back' | 'condition' | 'result';
+type Step = 'front' | 'back' | 'details' | 'condition' | 'result';
 const MARGIN = 0.07;
 
 export default function PregradeScreen() {
-  const params = useLocalSearchParams<{ lang?: string; cardId?: string; name?: string; itemId?: string; foto?: string }>();
+  const params = useLocalSearchParams<{ lang?: string; cardId?: string; name?: string; itemId?: string; foto?: string; image?: string }>();
   const { collection, updateCollectionItem } = useStore();
   const [step, setStep] = useState<Step>('front');
   const [front, setFront] = useState<Side | null>(null);
@@ -36,10 +41,27 @@ export default function PregradeScreen() {
   const [saved, setSaved] = useState(false);
   const [fromScan, setFromScan] = useState(false);
   const [autoCond, setAutoCond] = useState<Partial<Record<Aspect, number>>>({});
+  const [details, setDetails] = useState<Partial<Record<DetailSlot, DetailPhoto>>>({});
+  const [aiResult, setAiResult] = useState<AiGrade | null>(null);
+  const [calib, setCalib] = useState<Calibration[]>([]);
+  const historyId = useRef<string | null>(null);
+  const [historySaved, setHistorySaved] = useState<'no' | 'ok' | 'error'>('no');
   const item = params.itemId ? collection.find((c) => c.id === params.itemId) : undefined;
 
+  useEffect(() => {
+    listPregrades()
+      .then((l) => setCalib(calibrate(l)))
+      .catch(() => {});
+  }, []);
+
   async function applyPhoto(which: 'front' | 'back', photo: HTMLCanvasElement) {
-    const side: Side = { uri: previewUrl(photo, 1400), aspect: photo.height / photo.width, lines: autoDetect(photo), photo };
+    const side: Side = {
+      uri: previewUrl(photo, 1400),
+      aspect: photo.height / photo.width,
+      lines: autoDetect(photo),
+      photo,
+      quality: checkPhoto(photo),
+    };
     (which === 'front' ? setFront : setBack)(side);
     setCamera(null);
     if (which === 'front') setFromScan(false);
@@ -105,6 +127,64 @@ export default function PregradeScreen() {
     [centering, complete, cond],
   );
 
+  // Cada pregradeo se guarda solo en tu historial al llegar a la nota.
+  useEffect(() => {
+    if (step !== 'result' || !centering || !estimates.length || !front) return;
+    const id = historyId.current ?? `pg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+    historyId.current = id;
+    const photos = [
+      { label: 'Anverso', uri: photoToStore(front.photo) },
+      ...(back ? [{ label: 'Reverso', uri: photoToStore(back.photo) }] : []),
+      ...(Object.keys(details) as DetailSlot[]).map((k) => ({ label: DETAIL_LABELS[k], uri: photoToStore(details[k]!.photo, 1000) })),
+    ];
+    const now = new Date().toISOString();
+    savePregrade(
+      {
+        id,
+        date: now,
+        updated: now,
+        cardId: params.cardId,
+        lang: params.lang,
+        name: params.name || 'Carta sin identificar',
+        image: params.image,
+        itemId: item?.id,
+        thumb: photoToStore(front.photo, 240, 0.7),
+        centering: {
+          front: formatCentering(centering.front),
+          back: centering.back !== undefined ? formatCentering(centering.back) : undefined,
+        },
+        condition: cond as Record<Aspect, number>,
+        grades: Object.fromEntries(estimates.map((e) => [e.company.id, { grade: e.grade, text: gradeText(e) }])),
+        ai: aiResult
+          ? {
+              esquinas: aiResult.esquinas,
+              bordes: aiResult.bordes,
+              superficie: aiResult.superficie,
+              confianza: aiResult.confianza,
+              peorDefecto: aiResult.peorDefecto,
+              proveedor: aiResult.proveedor,
+            }
+          : undefined,
+        photoCount: photos.length,
+      },
+      photos,
+    )
+      .then(() => setHistorySaved('ok'))
+      .catch(() => setHistorySaved('error'));
+    // Se guarda al entrar en el resultado y si cambian las notas.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [step, estimates]);
+
+  function onValues(v: GradeValuesResult) {
+    if (!historyId.current) return;
+    updatePregrade(historyId.current, {
+      values: v.values,
+      raw: v.raw,
+      best: v.best ? { company: v.best.company, net: v.best.net } : undefined,
+      verdict: v.verdict,
+    }).catch(() => {});
+  }
+
   function save() {
     if (!item || !centering) return;
     updateCollectionItem(item.id, {
@@ -156,6 +236,7 @@ export default function PregradeScreen() {
               el recuadro). Elige una línea, toca la foto para ponerla y afina con las flechas mirando la lupa.
             </Muted>
             <CenteringEditor uri={side.uri} aspect={side.aspect} lines={side.lines} onChange={(l) => setSide({ ...side, lines: l })} />
+            <QualityNote quality={side.quality} />
           </View>
         ) : null}
       </>
@@ -188,16 +269,44 @@ export default function PregradeScreen() {
           <SectionTitle>2 · Centrado trasero (recomendado)</SectionTitle>
           <Muted style={{ marginBottom: spacing.md }}>El reverso también cuenta. Si no lo mides, se supone que está bien centrado.</Muted>
           {sideBlock('back')}
-          <Button label={back ? 'Siguiente: estado' : 'Saltar este paso'} variant={back ? 'primary' : 'secondary'} onPress={toCondition} />
+          <Button
+            label={back ? 'Siguiente: detalles' : 'Saltar este paso'}
+            variant={back ? 'primary' : 'secondary'}
+            onPress={() => setStep('details')}
+          />
+        </>
+      ) : null}
+
+      {step === 'details' ? (
+        <>
+          <SectionTitle>3 · Detalles (opcional, recomendado)</SectionTitle>
+          <Muted style={{ marginBottom: spacing.md }}>
+            Los evaluadores miran cada esquina con lupa y la superficie con luz de lado. Con estas fotos la IA ve mucho mejor el blanqueo y
+            las rayas, y quedan guardadas en tu historial.
+          </Muted>
+          <DetailPhotos value={details} onChange={setDetails} />
+          <Button
+            label={Object.keys(details).length ? 'Siguiente: estado' : 'Saltar este paso'}
+            variant={Object.keys(details).length ? 'primary' : 'secondary'}
+            onPress={toCondition}
+          />
         </>
       ) : null}
 
       {step === 'condition' ? (
         <>
-          <SectionTitle>3 · Estado de la carta</SectionTitle>
+          <SectionTitle>4 · Estado de la carta</SectionTitle>
           <Muted style={{ marginBottom: spacing.sm }}>Sé exigente: los evaluadores miran con lupa y luz rasante.</Muted>
           <WhiteningCard result={whitening} hasBack={!!back} />
-          {front ? <AiGradeCard front={front.photo} back={back?.photo} onApply={(c) => setCond(c)} /> : null}
+          {front ? (
+            <AiGradeCard
+              front={front.photo}
+              back={back?.photo}
+              details={(Object.keys(details) as DetailSlot[]).map((k) => ({ label: DETAIL_AI_LABELS[k], photo: details[k]!.photo }))}
+              onApply={(c) => setCond(c)}
+              onResult={setAiResult}
+            />
+          ) : null}
           {(Object.keys(CONDITION_OPTIONS) as Aspect[]).map((a) => (
             <Card key={a} style={{ marginBottom: spacing.md }}>
               <Text style={styles.rowTitle}>{CONDITION_OPTIONS[a].title}</Text>
@@ -275,10 +384,20 @@ export default function PregradeScreen() {
                   </Muted>
                 ) : null}
                 {e.note ? <Muted style={{ color: colors.accent }}>{e.note}</Muted> : null}
+                <CalibrationNote c={calib.find((c) => c.company === e.company.id)} />
               </View>
             </View>
           ))}
 
+          <Pressable onPress={() => router.push('/pregradeos')} style={{ marginTop: spacing.md }}>
+            <Text style={{ color: historySaved === 'error' ? colors.negative : colors.accent, fontWeight: '600' }}>
+              {historySaved === 'ok'
+                ? '✓ Guardado en tu historial de pregradeos, con las fotos. Ver historial →'
+                : historySaved === 'error'
+                  ? 'No se pudo guardar en el historial (¿sin espacio?).'
+                  : 'Guardando en tu historial…'}
+            </Text>
+          </Pressable>
           <Card style={{ marginTop: spacing.md }}>
             <Text style={styles.rowTitle}>Para tener en cuenta</Text>
             <Muted style={{ marginTop: 4 }}>
@@ -298,7 +417,7 @@ export default function PregradeScreen() {
           {params.lang && params.cardId ? (
             <>
               <SectionTitle>¿Cuánto vale en esa nota?</SectionTitle>
-              <GradeValues lang={params.lang} cardId={params.cardId} estimates={estimates} />
+              <GradeValues lang={params.lang} cardId={params.cardId} estimates={estimates} onValues={onValues} />
             </>
           ) : null}
 
@@ -310,6 +429,10 @@ export default function PregradeScreen() {
               setBack(null);
               setCond({});
               setAutoCond({});
+              setDetails({});
+              setAiResult(null);
+              historyId.current = null;
+              setHistorySaved('no');
               setSaved(false);
               setStep('front');
             }}
@@ -322,10 +445,25 @@ export default function PregradeScreen() {
   );
 }
 
+function CalibrationNote({ c }: { c?: Calibration }) {
+  if (!c) return null;
+  const b = Math.round(c.bias * 10) / 10;
+  return (
+    <Muted style={{ fontSize: 11 }}>
+      Tu historial ({c.count} {c.count === 1 ? 'carta' : 'cartas'} con nota real): acierto exacto {c.hits}/{c.count}
+      {Math.abs(b) >= 0.25
+        ? ` · la nota real sale de media ${String(Math.abs(b)).replace('.', ',')} ${b < 0 ? 'por debajo' : 'por encima'}`
+        : ''}
+      .
+    </Muted>
+  );
+}
+
 function Steps({ step, onStep }: { step: Step; onStep: (s: Step) => void }) {
   const list: { s: Step; l: string }[] = [
     { s: 'front', l: 'Delante' },
     { s: 'back', l: 'Detrás' },
+    { s: 'details', l: 'Detalles' },
     { s: 'condition', l: 'Estado' },
     { s: 'result', l: 'Nota' },
   ];

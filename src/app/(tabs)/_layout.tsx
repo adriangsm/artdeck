@@ -46,9 +46,11 @@ export default function TabsLayout() {
         ),
       }}
     >
-      <Tabs.Screen name="index" options={{ title: 'Catálogo', headerTitle: () => <BrandTitle />, tabBarIcon: icon('albums-outline') }} />
+      <Tabs.Screen name="index" options={{ title: 'Inicio', headerTitle: () => <BrandTitle />, tabBarIcon: icon('home-outline') }} />
+      <Tabs.Screen name="catalogo" options={{ title: 'Catálogo', tabBarIcon: icon('albums-outline') }} />
       <Tabs.Screen name="coleccion" options={{ title: 'Colección', tabBarIcon: icon('library-outline') }} />
-      <Tabs.Screen name="deseos" options={{ title: 'Deseos', tabBarIcon: icon('heart-outline') }} />
+      {/* Deseos se abre desde Inicio y Colección. */}
+      <Tabs.Screen name="deseos" options={{ title: 'Deseos', href: null, headerLeft: back }} />
       <Tabs.Screen name="gradear" options={{ title: 'Escanear y gradear', tabBarLabel: 'Escanear', tabBarIcon: icon('scan-outline') }} />
       <Tabs.Screen name="mercado" options={{ title: 'Mercado', tabBarIcon: icon('trending-up-outline') }} />
       {/* Compras y ventas se abre desde Colección. */}

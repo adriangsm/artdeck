@@ -1,13 +1,10 @@
 import { router } from 'expo-router';
 import { Pressable, ScrollView, Text, View } from 'react-native';
-import { Card, CardThumb, Muted, SectionTitle, styles } from '@/components/ui';
-import { useStore } from '@/lib/store';
+import { PregradeListShort } from '@/components/PregradeList';
+import { Card, Muted, SectionTitle, styles } from '@/components/ui';
 import { colors, radius, spacing } from '@/lib/theme';
 
 export default function GradeHubScreen() {
-  const { collection } = useStore();
-  const graded = collection.filter((c) => c.pregrade).sort((a, b) => (b.pregrade!.date > a.pregrade!.date ? 1 : -1));
-
   return (
     <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 48 }}>
       <Big
@@ -31,34 +28,12 @@ export default function GradeHubScreen() {
       />
 
       <SectionTitle>Tus pregradeos</SectionTitle>
-      {graded.length === 0 ? (
-        <Muted>Cuando pregradees una carta de tu colección y la guardes, aparecerá aquí.</Muted>
-      ) : (
-        graded.map((c) => (
-          <Pressable key={c.id} style={[styles.row, { paddingHorizontal: 0 }]} onPress={() => router.push(`/card/${c.lang}/${c.cardId}`)}>
-            <CardThumb image={c.image} width={40} name={c.name} number={c.localId} />
-            <View style={{ flex: 1 }}>
-              <Text style={styles.rowTitle} numberOfLines={1}>
-                {c.name}
-              </Text>
-              <Muted>
-                Centrado {c.pregrade!.front}
-                {c.pregrade!.back ? ` · detrás ${c.pregrade!.back}` : ''} · {new Date(c.pregrade!.date).toLocaleDateString('es-ES')}
-              </Muted>
-              <Muted style={{ color: colors.accent }}>
-                {Object.entries(c.pregrade!.grades)
-                  .map(([k, v]) => `${k} ${v.replace(/^\D*(\d+(\.5)?)$/, '$1')}`)
-                  .join(' · ')}
-              </Muted>
-            </View>
-          </Pressable>
-        ))
-      )}
+      <PregradeListShort />
 
       <Card style={{ marginTop: spacing.lg }}>
         <Muted>
-          El pregradeo es una estimación: mide el centrado sobre tu foto y aplica los criterios públicos de cada empresa. Si activas la IA
-          en tu servidor, además revisa esquinas, bordes y superficie en la foto.
+          El pregradeo es una estimación: mide el centrado sobre tu foto, comprueba la calidad de las fotos y aplica los criterios públicos
+          de cada empresa. Si activas la IA en tu servidor, además revisa esquinas, bordes y superficie zona por zona.
         </Muted>
       </Card>
     </ScrollView>

@@ -1,11 +1,14 @@
 import { useEffect, useState } from 'react';
-import { ScrollView, Text } from 'react-native';
+import { ScrollView, Text, View } from 'react-native';
+import { PushSettings } from '@/components/PushSettings';
 import { Button, Card, Chip, ChipRow, Field, Muted, SectionTitle, styles } from '@/components/ui';
 import { backupSupported, exportBackup, pickBackup } from '@/lib/backup';
 import { DEFAULT_THRESHOLD, useAlerts } from '@/lib/alerts';
 import { aiStatus, pickProvider, PROVIDER_LABEL, type AiProvider, type AiStatus } from '@/lib/ai';
 import { testServer } from '@/lib/marketData';
+import { DEFAULT_FEES, DEFAULT_SHIPPING, FEES_DATE } from '@/lib/gradingFees';
 import { useStore } from '@/lib/store';
+import { GRADING_COMPANIES } from '@/lib/types';
 import { LANGUAGES } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
 
@@ -83,6 +86,8 @@ export default function SettingsScreen() {
         ))}
       </ChipRow>
 
+      <PushSettings />
+
       <SectionTitle>Servidor de precios</SectionTitle>
       <Card>
         <Muted style={{ marginBottom: spacing.md }}>
@@ -108,6 +113,8 @@ export default function SettingsScreen() {
       </Card>
 
       {settings.priceServer ? <AiSettings /> : null}
+
+      <FeeSettings />
 
       <SectionTitle>Tus datos</SectionTitle>
       <Card>
@@ -135,7 +142,7 @@ export default function SettingsScreen() {
         optcgapi.com, con precios de mercado de TCGplayer pasados a euros. El precio por estado es una estimación de ArtDeck a partir de la
         tendencia. El lector del escáner es Tesseract.js y funciona dentro de tu móvil.
       </Muted>
-      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 1.1</Muted>
+      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 1.2</Muted>
     </ScrollView>
   );
 }
@@ -176,5 +183,82 @@ function AiSettings() {
         )}
       </Card>
     </>
+  );
+}
+
+function FeeSettings() {
+  const { settings, updateSettings } = useStore();
+  const [open, setOpen] = useState(false);
+  const fees = settings.gradingFees ?? {};
+  const setFee = (c: string, text: string) => {
+    const v = parseFloat(text.replace(',', '.'));
+    const next = { ...fees };
+    if (Number.isFinite(v) && v >= 0) next[c] = v;
+    else delete next[c];
+    updateSettings({ gradingFees: Object.keys(next).length ? next : undefined });
+  };
+  return (
+    <>
+      <SectionTitle>Tarifas de gradeo</SectionTitle>
+      <Card>
+        <Muted>
+          Para decidir si compensa gradear, ArtDeck resta lo que cuesta cada empresa más el envío. Las de referencia son de {FEES_DATE};
+          cambian a menudo, así que pon las tuyas si las sabes.
+        </Muted>
+        <Text onPress={() => setOpen((o) => !o)} style={{ color: colors.accent, fontWeight: '600', marginTop: spacing.sm }}>
+          {open ? 'Ocultar tarifas ▲' : 'Ver y cambiar tarifas ▼'}
+        </Text>
+        {open ? (
+          <View style={{ marginTop: spacing.sm }}>
+            {GRADING_COMPANIES.map((c) => (
+              <View key={c} style={{ marginBottom: spacing.sm }}>
+                <NumberField
+                  label={`${c} · € por carta (referencia ${DEFAULT_FEES[c].fee} €, ${DEFAULT_FEES[c].tier})`}
+                  value={fees[c]}
+                  onCommit={(t) => setFee(c, t)}
+                  placeholder={String(DEFAULT_FEES[c].fee)}
+                />
+              </View>
+            ))}
+            <NumberField
+              label={`Envío y seguro por carta (referencia ${DEFAULT_SHIPPING} €)`}
+              value={settings.gradingShipping}
+              onCommit={(t) => {
+                const v = parseFloat(t.replace(',', '.'));
+                updateSettings({ gradingShipping: Number.isFinite(v) && v >= 0 ? v : undefined });
+              }}
+              placeholder={String(DEFAULT_SHIPPING)}
+            />
+            <Muted style={{ fontSize: 11 }}>Déjalo vacío para usar la tarifa de referencia.</Muted>
+          </View>
+        ) : null}
+      </Card>
+    </>
+  );
+}
+
+/** Campo numérico que guarda al salir (así se puede escribir «12,5» sin que se corrija a medias). */
+function NumberField({
+  label,
+  value,
+  onCommit,
+  placeholder,
+}: {
+  label: string;
+  value?: number;
+  onCommit: (t: string) => void;
+  placeholder: string;
+}) {
+  const [text, setText] = useState(value !== undefined ? String(value).replace('.', ',') : '');
+  return (
+    <Field
+      label={label}
+      value={text}
+      onChangeText={setText}
+      onBlur={() => onCommit(text)}
+      onSubmitEditing={() => onCommit(text)}
+      placeholder={placeholder}
+      keyboardType="decimal-pad"
+    />
   );
 }

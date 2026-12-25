@@ -184,7 +184,19 @@ function cleanSettings(s: unknown): UserData['settings'] {
     alertThreshold: num(r.alertThreshold),
     game: r.game === 'onepiece' ? 'onepiece' : 'pokemon',
     aiProvider: r.aiProvider === 'claude' ? 'claude' : r.aiProvider === 'cloudflare' ? 'cloudflare' : undefined,
+    gradingFees: cleanFees(r.gradingFees),
+    gradingShipping: num(r.gradingShipping),
   };
+}
+
+function cleanFees(f: unknown): Record<string, number> | undefined {
+  if (!f || typeof f !== 'object') return undefined;
+  const out: Record<string, number> = {};
+  for (const c of GRADING_COMPANIES) {
+    const v = (f as Record<string, unknown>)[c];
+    if (typeof v === 'number' && Number.isFinite(v) && v >= 0 && v < 100000) out[c] = v;
+  }
+  return Object.keys(out).length ? out : undefined;
 }
 
 function cleanHistory(h: unknown): PriceHistory | undefined {

@@ -6,14 +6,26 @@ import { innerCard, keepScanPhoto } from '@/lib/photoHandoff';
 import { Button, Card, CardThumb, Chip, ChipRow, Field, Muted, SectionTitle, styles } from '@/components/ui';
 import { cameraSupported, loadPhoto, pickImage, previewUrl } from '@/lib/imageInput';
 import { warmUpOcr } from '@/lib/ocr';
-import { findCandidates, mergeNumbers, numberKey, parseNumbers, type ScanCandidate, type ScanGuess } from '@/lib/scan';
-import { readCard } from '@/lib/scanReader';
+import { aiStatus, pickProvider, type AiProvider } from '@/lib/ai';
+import { findCandidates, parseNumbers, type ScanCandidate } from '@/lib/scan';
+import { isCancelled, scanPhoto, type ScanGame, type ScanOutcome } from '@/lib/scanFlow';
 import { useStore } from '@/lib/store';
 import { fillMissingImages, languageLabel, LANGUAGES } from '@/lib/tcgdex';
 import { colors, radius, spacing } from '@/lib/theme';
 
-type Phase = 'idle' | 'camera' | 'reading' | 'searching' | 'done';
+type Phase = 'idle' | 'camera' | 'reading' | 'done';
 const SCAN_MARGIN = 0.07;
+
+/** Una carta del escaneo en serie. */
+interface SerialEntry {
+  key: number;
+  preview: string;
+  state: 'reading' | 'added' | 'choose' | 'failed';
+  game: ScanGame;
+  lang: string;
+  candidates: ScanCandidate[];
+  label?: string;
+}
 
 export default function ScanScreen() {
   const { settings, addToCollection, collection } = useStore();
@@ -21,93 +33,120 @@ export default function ScanScreen() {
   const gradeMode = modo === 'gradear';
   // Última foto completa (con margen alrededor de la carta) para pasarla al pregradeo.
   const lastPhoto = useRef<HTMLCanvasElement | null>(null);
+  const [game, setGame] = useState<ScanGame>(settings.game ?? 'pokemon');
   const [lang, setLang] = useState(settings.catalogLang);
   const [phase, setPhase] = useState<Phase>('idle');
   const [status, setStatus] = useState('');
   const [error, setError] = useState<string | null>(null);
+  const [note, setNote] = useState<string | null>(null);
   const [preview, setPreview] = useState<string | null>(null);
   const [name, setName] = useState('');
   const [number, setNumber] = useState('');
   const [results, setResults] = useState<ScanCandidate[] | null>(null);
+  const [resultGame, setResultGame] = useState<ScanGame>(game);
+  const [resultLang, setResultLang] = useState(lang);
   const [showLangs, setShowLangs] = useState(false);
   const [added, setAdded] = useState<Record<string, number>>({});
+  const [ai, setAi] = useState<AiProvider | null>(null);
+  const [serial, setSerial] = useState(false);
+  const [entries, setEntries] = useState<SerialEntry[]>([]);
+  const serialQueue = useRef<Promise<void>>(Promise.resolve());
+  const serialKey = useRef(0);
   const run = useRef(0);
 
   // Adelanta la descarga del lector mientras el usuario encuadra la carta.
   useEffect(() => {
     if (cameraSupported) warmUpOcr().catch(() => {});
-  }, []);
+    aiStatus()
+      .then((s) => setAi(pickProvider(s, settings.aiProvider)))
+      .catch(() => setAi(null));
+  }, [settings.aiProvider]);
 
-  async function search(g: ScanGuess, id = ++run.current) {
-    setPhase('searching');
-    setStatus('Buscando en el catálogo…');
+  /** IA disponible en este momento (la respuesta del servidor se guarda unos minutos). */
+  async function currentAi(): Promise<AiProvider | null> {
     try {
-      const found = await findCandidates(lang, g);
-      if (id !== run.current) return;
-      setResults(found);
-      // Muestra en los campos la carta que ha encajado con el catálogo.
-      const top = found[0];
-      if (top?.numberMatch) setNumber(top.total ? `${top.localId}/${top.total}` : top.localId);
-      if (top && (top.numberMatch || top.nameMatch)) setName(top.name);
-      setPhase('done');
-      const filled = await fillMissingImages(lang, found);
-      if (id === run.current && filled !== found) setResults(filled);
-    } catch (e) {
-      if (id !== run.current) return;
-      setError(e instanceof Error ? e.message : 'No se pudo buscar');
-      setPhase('done');
+      const p = pickProvider(await aiStatus(), settings.aiProvider);
+      setAi(p);
+      return p;
+    } catch {
+      return null;
     }
+  }
+
+  function show(out: ScanOutcome) {
+    setResultGame(out.game);
+    setResultLang(out.lang);
+    if (out.game !== game) setGame(out.game);
+    if (out.game === 'pokemon' && out.lang !== lang) setLang(out.lang);
+    setName(out.name);
+    setNumber(out.number);
+    setNote(out.via === 'ia' ? 'Identificada con ayuda de la IA: comprueba que es la tuya.' : (out.note ?? null));
+    setResults(out.candidates);
   }
 
   async function process(photo: HTMLCanvasElement, framed: boolean) {
     const id = ++run.current;
     setResults(null);
     setError(null);
+    setNote(null);
     setPhase('reading');
     setPreview(previewUrl(photo));
     try {
-      setStatus('Preparando el lector…');
-      await warmUpOcr((p) => setStatus(`Descargando el lector de texto (solo la primera vez)… ${Math.round(p * 100)} %`));
+      const provider = await currentAi();
+      const out = await scanPhoto(photo, { game, lang, framed, onStatus: setStatus, ai: provider, cancelled: () => id !== run.current });
       if (id !== run.current) return;
-      let guess = await readCard(photo, framed, setStatus);
-      if (id !== run.current) return;
-      // Foto de la galería: primero se supone que la carta llena la foto; si no
-      // sale nada claro, se lee la foto entera.
-      // Cámara: si en la zona del número no sale «número/total», probamos zonas más amplias
-      // (la carta puede no estar del todo dentro del marco).
-      if (framed && !guess.numbers.some((n) => n.total)) {
-        const wide = await readCard(photo, false, setStatus);
-        if (id !== run.current) return;
-        guess = {
-          numbers: mergeNumbers(guess.numbers, wide.numbers),
-          names: [...new Set([...guess.names, ...wide.names])],
-          nameText: `${guess.nameText ?? ''}\n${wide.nameText ?? ''}`,
-        };
-      }
-      if (!framed) {
-        const asFramed = await readCard(photo, true, setStatus);
-        if (id !== run.current) return;
-        guess = {
-          numbers: mergeNumbers(asFramed.numbers, guess.numbers),
-          names: [...new Set([...asFramed.names, ...guess.names])],
-          nameText: `${asFramed.nameText ?? ''}\n${guess.nameText ?? ''}`,
-        };
-      }
-      const best = guess.numbers[0];
-      setName(guess.names[0] ?? '');
-      setNumber(best ? (best.total ? `${best.number}/${best.total}` : best.number) : '');
-      if (!guess.names.length && !guess.numbers.length) {
-        setPhase('done');
-        setResults([]);
-        setError('No he podido leer la carta. Escribe el nombre o el número abajo, o prueba otra foto con más luz y sin reflejos.');
+      show(out);
+      setPhase('done');
+      if (!out.candidates.length) {
+        setError(
+          out.name || out.number
+            ? 'No he encontrado esa carta en el catálogo. Corrige el nombre o el número abajo.'
+            : 'No he podido leer la carta. Prueba otra foto más cerca, con luz y sin reflejos, o escribe el nombre o el número abajo.',
+        );
         return;
       }
-      await search(guess, id);
+      if (out.game === 'pokemon') {
+        const filled = await fillMissingImages(out.lang, out.candidates);
+        if (id === run.current && filled !== out.candidates) setResults(filled);
+      }
     } catch (e) {
-      if (id !== run.current) return;
+      if (id !== run.current || isCancelled(e)) return;
       setPhase('done');
       setError(e instanceof Error ? e.message : 'No se pudo leer la foto');
     }
+  }
+
+  /** Escaneo en serie: cada foto se lee en cola mientras sigues con la siguiente. */
+  function serialCapture(full: HTMLCanvasElement) {
+    const key = ++serialKey.current;
+    const card = innerCard(full, SCAN_MARGIN, CARD_RATIO);
+    const entry: SerialEntry = { key, preview: previewUrl(card, 300), state: 'reading', game, lang, candidates: [] };
+    setEntries((list) => [entry, ...list]);
+    const update = (patch: Partial<SerialEntry>) => setEntries((list) => list.map((e) => (e.key === key ? { ...e, ...patch } : e)));
+    serialQueue.current = serialQueue.current.then(async () => {
+      try {
+        const out = await scanPhoto(card, { game, lang, framed: true, onStatus: () => {}, ai: await currentAi(), cancelled: () => false });
+        const exact = out.candidates.filter((c) => c.numberMatch);
+        // Solo se añade sola si número y nombre señalan a una única carta.
+        const sureList = exact.filter((c) => c.nameMatch || (out.game === 'onepiece' && exact.length === 1));
+        const sure = sureList.length === 1 ? sureList[0] : undefined;
+        if (sure && out.via === 'ocr') {
+          addCard(sure, out.game, out.lang);
+          update({ state: 'added', game: out.game, lang: out.lang, candidates: [sure], label: `${sure.name} · ${sure.localId}` });
+        } else if (out.candidates.length) {
+          update({ state: 'choose', game: out.game, lang: out.lang, candidates: (exact.length ? exact : out.candidates).slice(0, 6) });
+        } else update({ state: 'failed' });
+      } catch {
+        update({ state: 'failed' });
+      }
+    });
+  }
+
+  function chooseSerial(entry: SerialEntry, c: ScanCandidate) {
+    addCard(c, entry.game, entry.lang);
+    setEntries((list) =>
+      list.map((e) => (e.key === entry.key ? { ...e, state: 'added', candidates: [c], label: `${c.name} · ${c.localId}` } : e)),
+    );
   }
 
   async function fromGallery() {
@@ -115,7 +154,7 @@ export default function ScanScreen() {
     const file = await pickImage(false);
     if (!file) return;
     try {
-      const photo = await loadPhoto(file);
+      const photo = await loadPhoto(file, 2400);
       lastPhoto.current = photo;
       process(photo, false);
     } catch (e) {
@@ -123,42 +162,85 @@ export default function ScanScreen() {
     }
   }
 
-  async function fromCamera() {
+  /** Cámara del iPhone: foto a resolución completa y con enfoque automático. */
+  async function fromPhoto() {
     setError(null);
-    if (liveCameraSupported()) {
-      setPhase('camera');
-      return;
-    }
-    // Sin visor en directo: cámara del sistema.
     const file = await pickImage(true);
-    if (file) process(await loadPhoto(file), false).catch(() => {});
+    if (!file) return;
+    try {
+      const photo = await loadPhoto(file, 2400);
+      lastPhoto.current = photo;
+      process(photo, false);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'No se pudo leer la foto');
+    }
   }
 
-  function manualSearch() {
+  function fromViewfinder() {
     setError(null);
-    const n = number.trim().toUpperCase();
-    const numbers = n ? (n.includes('/') ? parseNumbers(n).slice(0, 1) : [{ number: n }]) : [];
-    if (!name.trim() && !numbers.length) {
-      setError('Escribe al menos el nombre o el número de la carta.');
-      return;
+    setPhase('camera');
+  }
+
+  async function manualSearch() {
+    setError(null);
+    setNote(null);
+    const id = ++run.current;
+    setPhase('reading');
+    setStatus('Buscando en el catálogo…');
+    try {
+      if (game === 'onepiece') {
+        const { opCardsByCode, parseOpCodes, searchOp } = await import('@/lib/onepiece');
+        const codes = parseOpCodes(number);
+        let list: ScanCandidate[] = [];
+        if (codes.length) list = (await opCardsByCode(codes[0])).map((c) => ({ ...c, numberMatch: true, nameMatch: false }));
+        if (!list.length && name.trim())
+          list = (await searchOp(name)).slice(0, 30).map((c) => ({ ...c, setName: '', numberMatch: false, nameMatch: true }));
+        if (!codes.length && !name.trim()) throw new Error('Escribe el nombre o el código (p. ej. OP01-001).');
+        if (id !== run.current) return;
+        setResultGame('onepiece');
+        setResultLang('en');
+        setResults(list);
+      } else {
+        const n = number.trim().toUpperCase();
+        const numbers = n ? (n.includes('/') ? parseNumbers(n).slice(0, 1) : [{ number: n }]) : [];
+        if (!name.trim() && !numbers.length) throw new Error('Escribe al menos el nombre o el número de la carta.');
+        const list = await findCandidates(lang, { names: name.trim() ? [name.trim()] : [], numbers });
+        if (id !== run.current) return;
+        setResultGame('pokemon');
+        setResultLang(lang);
+        setResults(list);
+        const filled = await fillMissingImages(lang, list);
+        if (id === run.current && filled !== list) setResults(filled);
+      }
+      setPhase('done');
+    } catch (e) {
+      if (id !== run.current) return;
+      setPhase(results ? 'done' : 'idle');
+      setError(e instanceof Error ? e.message : 'No se pudo buscar');
     }
-    search({ names: name.trim() ? [name.trim()] : [], numbers });
   }
 
   function grade(c: ScanCandidate) {
     if (lastPhoto.current) keepScanPhoto(lastPhoto.current, c.id);
-    const owned = collection.find((x) => x.cardId === c.id && x.lang === lang);
+    const owned = collection.find((x) => x.cardId === c.id && x.lang === resultLang);
     router.push({
       pathname: '/pregradeo',
-      params: { lang, cardId: c.id, name: c.name, foto: lastPhoto.current ? '1' : '0', ...(owned ? { itemId: owned.id } : {}) },
+      params: {
+        lang: resultLang,
+        cardId: c.id,
+        name: c.name,
+        ...(c.image ? { image: c.image } : {}),
+        foto: lastPhoto.current ? '1' : '0',
+        ...(owned ? { itemId: owned.id } : {}),
+      },
     });
   }
 
-  function quickAdd(c: ScanCandidate) {
+  function addCard(c: ScanCandidate, g: ScanGame, l: string) {
     addToCollection({
-      game: 'pokemon',
+      game: g,
       cardId: c.id,
-      lang,
+      lang: l,
       name: c.name,
       setName: c.setName,
       localId: c.localId,
@@ -178,9 +260,12 @@ export default function ScanScreen() {
     );
   }
 
-  const busy = phase === 'reading' || phase === 'searching';
+  const busy = phase === 'reading';
   const matches = results?.filter((r) => r.numberMatch) ?? [];
   const others = results?.filter((r) => !r.numberMatch) ?? [];
+  const live = liveCameraSupported();
+  const op = game === 'onepiece';
+  const serialAdded = entries.filter((e) => e.state === 'added').length;
 
   return (
     <ScrollView
@@ -188,39 +273,80 @@ export default function ScanScreen() {
       contentContainerStyle={{ padding: spacing.lg, paddingBottom: 48 }}
       keyboardShouldPersistTaps="handled"
     >
+      <ChipRow>
+        <Chip label="Pokémon" active={!op} onPress={() => setGame('pokemon')} />
+        <Chip label="One Piece" active={op} onPress={() => setGame('onepiece')} />
+      </ChipRow>
       <Card>
-        <Text style={styles.rowTitle}>{gradeMode ? 'Paso 1 · Escanea la carta' : 'Escanea una carta'}</Text>
+        <Text style={styles.rowTitle}>{gradeMode ? 'Paso 1 · Escanea la carta' : serial ? 'Escaneo en serie' : 'Escanea una carta'}</Text>
         <Muted style={{ marginTop: 6 }}>
-          Pon la carta de frente dentro del marco, con buena luz y sin reflejos. ArtDeck lee el nombre y el número (p. ej. 025/198) y te
-          propone la carta. La foto no sale de tu móvil.
+          {serial
+            ? 'Encuadra una carta, pulsa el botón y pasa a la siguiente. Las que reconozca seguro se añaden solas a tu colección; las dudosas te las pregunto abajo.'
+            : op
+              ? 'Haz la foto de cerca, con la carta de frente, buena luz y sin reflejos. ArtDeck lee el código de abajo a la derecha (p. ej. OP01-001) y el nombre.'
+              : 'Haz la foto de cerca, con la carta de frente, buena luz y sin reflejos. ArtDeck lee el nombre y el número (p. ej. 025/198).'}{' '}
+          {ai && !serial ? 'Si no la lee bien, se la enseña a la IA.' : 'La foto no sale de tu móvil.'}
         </Muted>
-        <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
-          <View style={{ flex: 1 }}>
-            <Button label="📷 Cámara" onPress={fromCamera} disabled={busy} />
+        {serial ? (
+          <View style={{ marginTop: spacing.sm }}>
+            {phase !== 'camera' ? <Button label="📷 Abrir el visor" onPress={fromViewfinder} /> : null}
           </View>
-          <View style={{ flex: 1 }}>
-            <Button label="Galería" variant="secondary" onPress={fromGallery} disabled={busy} />
-          </View>
-        </View>
+        ) : (
+          <>
+            <View style={{ marginTop: spacing.sm }}>
+              <Button label="📷 Hacer foto" onPress={fromPhoto} disabled={busy} />
+            </View>
+            <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
+              {live ? (
+                <View style={{ flex: 1 }}>
+                  <Button label="Visor con marco" variant="secondary" onPress={fromViewfinder} disabled={busy} />
+                </View>
+              ) : null}
+              <View style={{ flex: 1 }}>
+                <Button label="Galería" variant="secondary" onPress={fromGallery} disabled={busy} />
+              </View>
+            </View>
+          </>
+        )}
         {phase === 'camera' ? (
           <CameraViewfinder
             onCancel={() => setPhase(results ? 'done' : 'idle')}
             margin={SCAN_MARGIN}
+            hint={serial ? `Carta ${entries.length + 1} · encuadra y pulsa` : 'Coloca la carta dentro del marco'}
+            keepOpen={serial}
             onCapture={(full) => {
+              if (serial) return serialCapture(full);
               lastPhoto.current = full;
               process(innerCard(full, SCAN_MARGIN, CARD_RATIO), true);
             }}
           />
         ) : null}
+        {!gradeMode && live ? (
+          <Pressable
+            onPress={() => {
+              setSerial((v) => !v);
+              setPhase('idle');
+            }}
+            style={{ marginTop: spacing.md }}
+            accessibilityRole="switch"
+            accessibilityState={{ checked: serial }}
+          >
+            <Text style={styles.muted}>
+              {serial ? '◉' : '○'} Escaneo en serie <Text style={{ color: colors.accent }}>(muchas cartas seguidas)</Text>
+            </Text>
+          </Pressable>
+        ) : null}
       </Card>
 
-      <Pressable onPress={() => setShowLangs((v) => !v)} style={{ marginTop: spacing.lg }}>
-        <Text style={styles.muted}>
-          Idioma de la carta: <Text style={{ color: colors.accent, fontWeight: '700' }}>{languageLabel(lang)}</Text>{' '}
-          {showLangs ? '▲' : '(cambiar)'}
-        </Text>
-      </Pressable>
-      {showLangs ? (
+      {!op ? (
+        <Pressable onPress={() => setShowLangs((v) => !v)} style={{ marginTop: spacing.lg }}>
+          <Text style={styles.muted}>
+            Idioma de la carta: <Text style={{ color: colors.accent, fontWeight: '700' }}>{languageLabel(lang)}</Text>{' '}
+            {showLangs ? '▲' : '(cambiar)'}
+          </Text>
+        </Pressable>
+      ) : null}
+      {showLangs && !op ? (
         <View style={{ marginTop: spacing.sm }}>
           <ChipRow>
             {LANGUAGES.map((l) => (
@@ -239,7 +365,49 @@ export default function ScanScreen() {
         </View>
       ) : null}
 
-      {preview || busy ? (
+      {serial ? (
+        <View style={{ marginTop: spacing.lg }}>
+          {entries.length ? (
+            <SectionTitle>
+              {entries.length} escaneadas · {serialAdded} añadidas
+            </SectionTitle>
+          ) : null}
+          {entries.map((e) => (
+            <Card key={e.key}>
+              <View style={{ flexDirection: 'row', gap: spacing.md, alignItems: 'center' }}>
+                <Image source={{ uri: e.preview }} style={{ width: 48, height: 67, borderRadius: 4 }} accessibilityLabel="Tu foto" />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle}>
+                    {e.state === 'reading'
+                      ? 'Leyendo…'
+                      : e.state === 'added'
+                        ? `✓ ${e.label}`
+                        : e.state === 'choose'
+                          ? '¿Cuál es?'
+                          : 'No la he podido leer'}
+                  </Text>
+                  {e.state === 'failed' ? <Muted>Vuelve a escanearla más cerca o búscala a mano.</Muted> : null}
+                  {e.state === 'added' ? <Muted>Añadida a tu colección.</Muted> : null}
+                </View>
+              </View>
+              {e.state === 'choose' ? (
+                <ScrollView horizontal style={{ marginTop: spacing.sm }}>
+                  {e.candidates.map((c) => (
+                    <Pressable key={c.id} onPress={() => chooseSerial(e, c)} style={{ marginRight: spacing.sm, width: 80 }}>
+                      <CardThumb image={c.image} width={80} name={c.name} number={c.localId} />
+                      <Text numberOfLines={1} style={[styles.muted, { fontSize: 11 }]}>
+                        {c.localId}
+                      </Text>
+                    </Pressable>
+                  ))}
+                </ScrollView>
+              ) : null}
+            </Card>
+          ))}
+        </View>
+      ) : null}
+
+      {!serial && (preview || busy) ? (
         <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: spacing.lg, alignItems: 'center' }}>
           {preview ? (
             <Image
@@ -253,36 +421,64 @@ export default function ScanScreen() {
         </View>
       ) : null}
 
-      {results && !busy ? (
-        results.length === 0 ? (
-          !error ? (
-            <Muted style={{ marginTop: spacing.lg }}>No he encontrado cartas con esos datos. Revisa el nombre o el número.</Muted>
-          ) : null
-        ) : (
+      {!serial && note && !busy ? <Text style={{ color: colors.accent, marginTop: spacing.md }}>{note}</Text> : null}
+
+      {!serial && results && !busy ? (
+        results.length === 0 ? null : (
           <>
-            {matches.length ? <SectionTitle>{matches.length === 1 ? 'Es esta carta' : '¿Cuál de estas es?'}</SectionTitle> : null}
-            <ResultGrid items={matches} lang={lang} added={added} onAdd={quickAdd} onGrade={gradeMode ? grade : undefined} />
+            {matches.length ? (
+              <SectionTitle>
+                {matches.length > 1
+                  ? '¿Cuál de estas es?'
+                  : matches[0].nameMatch || resultGame === 'onepiece'
+                    ? 'Es esta carta'
+                    : '¿Es esta?'}
+              </SectionTitle>
+            ) : null}
+            <ResultGrid
+              items={matches}
+              lang={resultLang}
+              added={added}
+              onAdd={(c) => addCard(c, resultGame, resultLang)}
+              onGrade={gradeMode ? grade : undefined}
+            />
             {others.length ? <SectionTitle>{matches.length ? 'Otras con ese nombre' : 'Cartas con ese nombre'}</SectionTitle> : null}
             {others.length && !matches.length && number.trim() ? (
               <Muted style={{ marginBottom: spacing.sm }}>Ninguna tiene el número {number}: elige la tuya o corrige el número.</Muted>
             ) : null}
-            <ResultGrid items={others} lang={lang} added={added} onAdd={quickAdd} onGrade={gradeMode ? grade : undefined} />
-            <Button label="📷 Escanear otra carta" onPress={fromCamera} />
+            <ResultGrid
+              items={others}
+              lang={resultLang}
+              added={added}
+              onAdd={(c) => addCard(c, resultGame, resultLang)}
+              onGrade={gradeMode ? grade : undefined}
+            />
+            <Button label="📷 Escanear otra carta" onPress={fromPhoto} />
           </>
         )
       ) : null}
-      <SectionTitle>{results?.length ? '¿No es la tuya? Corrige y busca' : 'Lo que he leído'}</SectionTitle>
-      <Muted style={{ marginBottom: spacing.sm }}>Puedes corregirlo y volver a buscar.</Muted>
-      <Field label="Nombre" value={name} onChangeText={setName} placeholder="p. ej. Charizard ex" autoCorrect={false} />
-      <Field
-        label="Número (con el total, si lo tiene)"
-        value={number}
-        onChangeText={setNumber}
-        placeholder="p. ej. 025/198 o SWSH050"
-        autoCapitalize="characters"
-        autoCorrect={false}
-      />
-      <Button label="Buscar" variant="secondary" onPress={manualSearch} disabled={busy} />
+      {!serial ? (
+        <>
+          <SectionTitle>{results?.length ? '¿No es la tuya? Corrige y busca' : 'Lo que he leído'}</SectionTitle>
+          <Muted style={{ marginBottom: spacing.sm }}>Puedes corregirlo y volver a buscar.</Muted>
+          <Field
+            label="Nombre"
+            value={name}
+            onChangeText={setName}
+            placeholder={op ? 'p. ej. Monkey.D.Luffy' : 'p. ej. Charizard ex'}
+            autoCorrect={false}
+          />
+          <Field
+            label={op ? 'Código (abajo a la derecha)' : 'Número (con el total, si lo tiene)'}
+            value={number}
+            onChangeText={setNumber}
+            placeholder={op ? 'p. ej. OP01-001' : 'p. ej. 025/198 o SWSH050'}
+            autoCapitalize="characters"
+            autoCorrect={false}
+          />
+          <Button label="Buscar" variant="secondary" onPress={manualSearch} disabled={busy} />
+        </>
+      ) : null}
 
       {error ? <Text style={{ color: colors.negative, marginTop: spacing.md }}>{error}</Text> : null}
     </ScrollView>

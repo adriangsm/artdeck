@@ -280,3 +280,35 @@ export async function searchOp(name: string): Promise<CardBrief[]> {
     .slice(0, 90)
     .map(toBrief);
 }
+
+// --- Escáner -------------------------------------------------------------------
+
+/** Código impreso abajo a la derecha: OP01-001, ST10-005, EB01-012, PRB01-001, P-034. */
+export function parseOpCodes(raw: string): string[] {
+  const text = raw
+    .toUpperCase()
+    .replace(/[–—_~]/g, '-')
+    // El OCR confunde la O con el 0 y la B con el 8 en el prefijo.
+    .replace(/\b0P(?=\s?\d)/g, 'OP')
+    .replace(/\bPR8(?=\s?\d)/g, 'PRB')
+    .replace(/\bE8(?=\s?\d)/g, 'EB')
+    .replace(/\b5T(?=\s?\d)/g, 'ST');
+  const out: string[] = [];
+  const push = (c: string) => {
+    if (!out.includes(c)) out.push(c);
+  };
+  const fixDigits = (s: string) => s.replace(/O/g, '0').replace(/[IL]/g, '1').replace(/S/g, '5').replace(/B/g, '8');
+  for (const m of text.matchAll(/\b(OP|ST|EB|PRB)\s?([0-9OIL]{2})\s?-\s?([0-9OILSB]{3})\b/g)) {
+    push(`${m[1]}${fixDigits(m[2])}-${fixDigits(m[3])}`);
+  }
+  for (const m of text.matchAll(/\bP\s?-\s?([0-9OILSB]{3})\b/g)) push(`P-${fixDigits(m[1])}`);
+  return out;
+}
+
+/** Todas las versiones (normal y alternativas) de un código, para el escáner. */
+export async function opCardsByCode(code: string): Promise<(CardBrief & { setName: string; rarity?: string })[]> {
+  const versions = await versionsOf(code).catch(() => [] as OpRawCard[]);
+  return versions
+    .sort((a, b) => a.card_image_id.localeCompare(b.card_image_id, 'en', { numeric: true }))
+    .map((c) => ({ ...toBrief(c), setName: c.set_name ?? c.set_id ?? '', rarity: c.rarity }));
+}

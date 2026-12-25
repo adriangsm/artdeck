@@ -227,7 +227,16 @@ export default function ItemScreen() {
         label="Pregradear esta carta"
         variant="secondary"
         onPress={() =>
-          router.push({ pathname: '/pregradeo', params: { lang: item.lang, cardId: item.cardId, name: item.name, itemId: item.id } })
+          router.push({
+            pathname: '/pregradeo',
+            params: {
+              lang: item.lang,
+              cardId: item.cardId,
+              name: item.name,
+              itemId: item.id,
+              ...(item.image ? { image: item.image } : {}),
+            },
+          })
         }
       />
       <Button

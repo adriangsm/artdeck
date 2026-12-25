@@ -1,265 +1,248 @@
-import Ionicons from '@expo/vector-icons/Ionicons';
-import { Image } from 'expo-image';
 import { router } from 'expo-router';
-import { useEffect, useMemo, useRef, useState } from 'react';
-import { FlatList, Pressable, ScrollView, Text, TextInput, View } from 'react-native';
-import { OptionBar } from '@/components/SortBar';
-import { CardThumb, Chip, EmptyState, Loading, Muted, styles } from '@/components/ui';
-import { cachedPrice, loadPrices, needsPrices, PRICE_SORT_LIMIT, SORT_LABELS, sortCards, type SortKey } from '@/lib/cardSort';
+import { useEffect, useMemo, useState } from 'react';
+import { Image, Pressable, ScrollView, Text, View } from 'react-native';
+import { PregradeListShort } from '@/components/PregradeList';
+import { ValueChart } from '@/components/ValueChart';
+import { Card, CardThumb, Chip, ChipRow, Muted, SectionTitle, styles } from '@/components/ui';
+import { useAlerts } from '@/lib/alerts';
+import { analyze, type Position } from '@/lib/analyst';
+import { seriesChange, valueSeries } from '@/lib/portfolio';
 import { eur } from '@/lib/pricing';
+import { ownedBySet } from '@/lib/setProgress';
 import { useStore } from '@/lib/store';
-import { listOpSets, searchOp } from '@/lib/onepiece';
-import {
-  cardTypeNames,
-  fillMissingImages,
-  LANGUAGES,
-  languageLabel,
-  listSets,
-  searchCards,
-  type CardBrief,
-  type CardType,
-  type SetBrief,
-} from '@/lib/tcgdex';
-import { colors, spacing } from '@/lib/theme';
+import { listSets, type SetBrief } from '@/lib/tcgdex';
+import { colors, radius, spacing } from '@/lib/theme';
+import { useCardDetails } from '@/lib/useCardDetails';
 
-export default function CatalogScreen() {
-  const { settings, ready, updateSettings } = useStore();
-  const game = settings.game ?? 'pokemon';
-  const op = game === 'onepiece';
-  // One Piece: catálogo en inglés.
-  const lang = op ? 'en' : settings.catalogLang;
-  const [sets, setSets] = useState<SetBrief[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [query, setQuery] = useState('');
-  const [results, setResults] = useState<CardBrief[] | null>(null);
-  const [searching, setSearching] = useState(false);
-  const [sort, setSort] = useState<SortKey>('relevancia');
-  const [type, setType] = useState<CardType | 'todas'>('todas');
-  const [typeNames, setTypeNames] = useState<Partial<Record<CardType, string>>>({});
-  const [prices, setPrices] = useState<Map<string, number | undefined>>(new Map());
-  const [priceProgress, setPriceProgress] = useState<{ done: number; total: number } | null>(null);
-  const [setsOrder, setSetsOrder] = useState<'nuevas' | 'antiguas' | 'nombre'>('nuevas');
-  const priceRun = useRef(0);
+const RANGES = [
+  { days: 30, label: '1 mes' },
+  { days: 90, label: '3 meses' },
+  { days: 365, label: '1 año' },
+  { days: 3650, label: 'Todo' },
+];
 
-  useEffect(() => {
-    setType('todas');
-    if (!op) cardTypeNames(lang).then(setTypeNames, () => setTypeNames({}));
-  }, [lang, op]);
+const pct = (n: number | undefined) => (n === undefined ? null : `${n >= 0 ? '▲' : '▼'} ${Math.abs(n).toFixed(1).replace('.', ',')} %`);
 
-  useEffect(() => {
-    if (!ready) return;
-    setSets(null);
-    setError(null);
-    (op ? listOpSets() : listSets(lang)).then(setSets, (e: Error) => setError(e.message));
-  }, [lang, ready, op]);
-
-  // Búsqueda por nombre con un pequeño retardo mientras escribes.
-  useEffect(() => {
-    const q = query.trim();
-    if (q.length < 2) {
-      setResults(null);
-      return;
-    }
-    setSearching(true);
-    const t = setTimeout(() => {
-      (op ? searchOp(q) : searchCards(lang, q, type === 'todas' ? undefined : typeNames[type]))
-        .then(async (r) => {
-          setResults(r);
-          if (op) return;
-          const filled = await fillMissingImages(lang, r);
-          if (filled !== r) setResults((cur) => (cur === r ? filled : cur));
-        })
-        .catch(() => setResults([]))
-        .finally(() => setSearching(false));
-    }, 350);
-    return () => clearTimeout(t);
-  }, [query, lang, op, type, typeNames]);
-
-  // Precio de cada resultado, solo si se ordena por precio.
-  useEffect(() => {
-    const run = ++priceRun.current;
-    if (!results || !needsPrices(sort)) {
-      setPriceProgress(null);
-      return;
-    }
-    setPriceProgress({ done: 0, total: Math.min(results.length, PRICE_SORT_LIMIT) });
-    loadPrices(
-      lang,
-      results,
-      (done, total) => run === priceRun.current && setPriceProgress({ done, total }),
-      () => run !== priceRun.current,
-    ).then((p) => {
-      if (run !== priceRun.current) return;
-      setPrices(p);
-      setPriceProgress(null);
-    });
-  }, [results, sort, lang]);
-
-  // Posición de cada expansión por fecha de salida (la lista viene de la más nueva a la más antigua).
-  const setOrder = useMemo(() => new Map((sets ?? []).map((x, i) => [x.id, (sets?.length ?? 0) - i])), [sets]);
-  const shown = useMemo(
-    () => (results && !priceProgress ? sortCards(results, sort, { setOrder, prices }) : results),
-    [results, sort, setOrder, prices, priceProgress],
+export default function HomeScreen() {
+  const { collection, wishlist, transactions, sealed, settings } = useStore();
+  const { history } = useAlerts();
+  const refs = useMemo(() => [...collection, ...wishlist], [collection, wishlist]);
+  const { details, loading } = useCardDetails(refs);
+  const report = useMemo(
+    () => analyze(collection, wishlist, transactions, details, history),
+    [collection, wishlist, transactions, details, history],
   );
-  const sortedSets = useMemo(() => {
-    if (!sets) return sets;
-    if (setsOrder === 'nuevas') return sets;
-    if (setsOrder === 'nombre') return [...sets].sort((a, b) => (a.name || a.id).localeCompare(b.name || b.id, 'es'));
-    return [...sets].reverse();
-  }, [sets, setsOrder]);
-  const sortOptions = (
-    op ? (['relevancia', 'numero', 'nombre', 'precioDesc', 'precioAsc'] as SortKey[]) : (Object.keys(SORT_LABELS) as SortKey[])
-  ).map((k) => ({ key: k, label: SORT_LABELS[k] }));
-  const typeOptions = [
-    { key: 'todas' as const, label: 'Todas' },
-    ...(['pokemon', 'trainer', 'energy'] as CardType[])
-      .filter((t) => typeNames[t])
-      .map((t) => ({ key: t, label: t === 'pokemon' ? 'Pokémon' : t === 'trainer' ? 'Entrenador' : 'Energía' })),
-  ];
+  const [range, setRange] = useState(90);
+  const series = useMemo(() => valueSeries(report.positions, history, range), [report.positions, history, range]);
+  const ch7 = seriesChange(series, 7);
+  const chRange = seriesChange(series, range);
+  const sealedValue = (sealed ?? []).reduce((s, x) => s + (x.marketPrice ?? x.purchasePrice ?? 0) * x.quantity, 0);
+  const [sets, setSets] = useState<SetBrief[]>([]);
+  const lang = settings.catalogLang;
+  useEffect(() => {
+    if (!collection.some((c) => c.game !== 'onepiece')) return;
+    listSets(lang).then(setSets, () => undefined);
+  }, [lang, collection]);
+  const progress = useMemo(() => {
+    const owned = ownedBySet(collection, lang);
+    return sets
+      .filter((st) => owned.get(st.id) && st.cardCount.total)
+      .map((st) => ({ set: st, have: owned.get(st.id)!, pct: Math.min(100, Math.round((owned.get(st.id)! / st.cardCount.total) * 100)) }))
+      .sort((a, b) => b.pct - a.pct)
+      .slice(0, 4);
+  }, [sets, collection, lang]);
+  const jewels = [...report.positions]
+    .filter((p) => p.value)
+    .sort((a, b) => (b.unit ?? 0) - (a.unit ?? 0))
+    .slice(0, 8);
 
   return (
-    <View style={styles.screen}>
-      <View style={{ padding: spacing.lg, paddingBottom: spacing.sm }}>
-        <View style={{ flexDirection: 'row', backgroundColor: colors.surfaceAlt, borderRadius: 10, padding: 3, marginBottom: spacing.md }}>
-          {(['pokemon', 'onepiece'] as const).map((g) => (
-            <Pressable
-              key={g}
-              onPress={() => {
-                setQuery('');
-                updateSettings({ game: g });
-              }}
-              accessibilityLabel={g === 'pokemon' ? 'Catálogo Pokémon' : 'Catálogo One Piece'}
-              style={{
-                flex: 1,
-                paddingVertical: 7,
-                borderRadius: 8,
-                alignItems: 'center',
-                backgroundColor: game === g ? colors.accent : 'transparent',
-              }}
-            >
-              <Text style={{ color: game === g ? '#111' : colors.text, fontWeight: '700' }}>
-                {g === 'pokemon' ? 'Pokémon' : 'One Piece'}
-              </Text>
-            </Pressable>
-          ))}
+    <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 48 }}>
+      <View
+        style={{
+          borderRadius: radius.lg,
+          padding: spacing.lg,
+          backgroundColor: colors.surface,
+          borderWidth: 1,
+          borderColor: 'rgba(245,197,66,0.35)',
+        }}
+      >
+        <Muted>Tu colección vale</Muted>
+        <Text style={{ color: colors.text, fontSize: 36, fontWeight: '800', marginTop: 2 }}>{eur(report.value + sealedValue)}</Text>
+        <View style={{ flexDirection: 'row', gap: spacing.md, marginTop: 2, flexWrap: 'wrap' }}>
+          {pct(ch7) ? (
+            <Text style={{ color: (ch7 ?? 0) >= 0 ? colors.positive : colors.negative, fontWeight: '700' }}>{pct(ch7)} en 7 días</Text>
+          ) : null}
+          <Muted>
+            {report.copies} {report.copies === 1 ? 'carta' : 'cartas'}
+            {sealedValue ? ` · sellado ${eur(sealedValue)}` : ''}
+            {loading ? ' · actualizando…' : ''}
+          </Muted>
         </View>
-        {!op ? (
+        {report.cost ? (
+          <Muted style={{ marginTop: 2 }}>
+            Ganancia latente{' '}
+            <Text style={{ color: report.unrealized >= 0 ? colors.positive : colors.negative, fontWeight: '700' }}>
+              {report.unrealized >= 0 ? '+' : ''}
+              {eur(report.unrealized)}
+            </Text>{' '}
+            sobre {eur(report.cost)} pagados
+          </Muted>
+        ) : null}
+        {collection.length ? (
+          <View style={{ marginTop: spacing.md }}>
+            <ValueChart points={series} />
+            <View style={{ marginTop: spacing.sm }}>
+              <ChipRow>
+                {RANGES.map((r) => (
+                  <Chip key={r.days} label={r.label} active={range === r.days} onPress={() => setRange(r.days)} />
+                ))}
+              </ChipRow>
+            </View>
+            {pct(chRange) ? (
+              <Muted style={{ fontSize: 11, marginTop: 4 }}>
+                En el periodo: {pct(chRange)} (precio de las cartas y las que has ido añadiendo).
+              </Muted>
+            ) : null}
+          </View>
+        ) : (
+          <Muted style={{ marginTop: spacing.sm }}>Escanea o busca tus cartas y aquí verás cuánto vale todo y cómo evoluciona.</Muted>
+        )}
+      </View>
+
+      <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
+        <Quick icon="📷" label="Escanear" onPress={() => router.push('/escanear')} />
+        <Quick icon="🔍" label="Pregradear" onPress={() => router.push({ pathname: '/escanear', params: { modo: 'gradear' } })} />
+        <Quick icon="❤️" label={`Deseos${wishlist.length ? ` (${wishlist.length})` : ''}`} onPress={() => router.push('/deseos')} />
+        <Quick icon="📦" label="Sellado" onPress={() => router.push('/sellado')} />
+      </View>
+
+      {jewels.length ? (
+        <>
+          <SectionTitle>Tus joyas</SectionTitle>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
-            style={{ marginBottom: spacing.sm }}
-            contentContainerStyle={{ gap: 6 }}
+            style={{ marginHorizontal: -spacing.lg }}
+            contentContainerStyle={{ paddingHorizontal: spacing.lg }}
           >
-            {LANGUAGES.map((l) => (
-              <Chip
-                key={l.code}
-                label={l.code === 'pt-br' ? 'PT' : l.code.toUpperCase()}
-                active={settings.catalogLang === l.code}
-                onPress={() => updateSettings({ catalogLang: l.code })}
-              />
+            {jewels.map((p) => (
+              <Jewel key={p.item.id} p={p} />
             ))}
           </ScrollView>
-        ) : null}
-        <View style={{ flexDirection: 'row', gap: spacing.sm }}>
-          <TextInput
-            value={query}
-            onChangeText={setQuery}
-            placeholder="Buscar carta por nombre…"
-            placeholderTextColor={colors.textMuted}
-            style={[styles.input, { flex: 1 }]}
-            autoCorrect={false}
-            clearButtonMode="while-editing"
-          />
-          {!op ? (
-            <Pressable
-              onPress={() => router.push('/escanear')}
-              accessibilityLabel="Escanear carta con la cámara"
-              style={{ width: 46, borderRadius: 10, backgroundColor: colors.accent, alignItems: 'center', justifyContent: 'center' }}
-            >
-              <Ionicons name="scan-outline" size={22} color="#111" />
-            </Pressable>
-          ) : null}
-        </View>
-        <Muted style={{ marginTop: spacing.sm }}>
-          {op ? 'One Piece · catálogo en inglés · precios de TCGplayer en €' : `Pokémon · catálogo en ${languageLabel(lang)}`}
-        </Muted>
-        {results !== null ? (
-          <>
-            <OptionBar label="Ordenar" options={sortOptions} value={sort} onChange={setSort} />
-            {!op && typeOptions.length > 1 ? <OptionBar label="Tipo" options={typeOptions} value={type} onChange={setType} /> : null}
-            {priceProgress ? (
-              <Muted style={{ marginTop: 4 }}>
-                Cargando precios {priceProgress.done}/{priceProgress.total}…
-              </Muted>
-            ) : results.length > 0 ? (
-              <Muted style={{ marginTop: 4, fontSize: 11 }}>
-                {results.length} cartas
-                {needsPrices(sort) && results.length > PRICE_SORT_LIMIT ? ` · precio de las ${PRICE_SORT_LIMIT} primeras` : ''}
-              </Muted>
-            ) : null}
-          </>
-        ) : sets ? (
-          <OptionBar
-            label="Ordenar"
-            options={[
-              { key: 'nuevas', label: 'Más nuevas' },
-              { key: 'antiguas', label: 'Más antiguas' },
-              { key: 'nombre', label: 'A–Z' },
-            ]}
-            value={setsOrder}
-            onChange={setSetsOrder}
-          />
-        ) : null}
-      </View>
+        </>
+      ) : null}
 
-      {results !== null ? (
-        searching && results.length === 0 ? (
-          <Loading />
-        ) : results.length === 0 ? (
-          <EmptyState title="Sin resultados" hint="Prueba con otro nombre, otro tipo o cambia el idioma de arriba." />
-        ) : (
-          <FlatList
-            key="resultados"
-            data={shown ?? []}
-            keyExtractor={(c) => c.id}
-            numColumns={3}
-            contentContainerStyle={{ padding: spacing.md }}
-            renderItem={({ item }) => (
-              <Pressable style={{ flex: 1 / 3, padding: spacing.xs }} onPress={() => router.push(`/card/${lang}/${item.id}`)}>
-                <CardThumb image={item.image} width={105} name={item.name} number={item.localId} />
-                <Text numberOfLines={1} style={[styles.muted, { marginTop: 4 }]}>
-                  {item.name} · {op ? item.localId : item.id}
-                </Text>
-                {needsPrices(sort) && cachedPrice(lang, item.id) !== undefined ? (
-                  <Text style={{ color: colors.accent, fontSize: 12, fontWeight: '600' }}>{eur(cachedPrice(lang, item.id))}</Text>
-                ) : null}
-              </Pressable>
-            )}
-          />
-        )
-      ) : error ? (
-        <EmptyState title="No se pudo cargar el catálogo" hint={`${error}. Comprueba tu conexión.`} />
-      ) : !sets ? (
-        <Loading />
-      ) : (
-        <FlatList
-          key="expansiones"
-          data={sortedSets ?? []}
-          keyExtractor={(s) => s.id}
-          renderItem={({ item }) => (
-            <Pressable style={styles.row} onPress={() => router.push(`/set/${lang}/${op ? `op:${item.id}` : item.id}`)}>
-              <View style={{ width: 72, height: 36, justifyContent: 'center' }}>
-                {item.logo ? <Image source={{ uri: `${item.logo}.webp` }} style={{ width: 72, height: 36 }} contentFit="contain" /> : null}
-              </View>
+      {report.gainers.length || report.losers.length ? (
+        <>
+          <SectionTitle>Esta semana</SectionTitle>
+          {[...report.gainers.slice(0, 3), ...report.losers.slice(0, 2)].map((p) => (
+            <Pressable
+              key={p.item.id}
+              style={[styles.row, { paddingHorizontal: 0 }]}
+              onPress={() => router.push(`/card/${p.item.lang}/${p.item.cardId}`)}
+            >
+              <CardThumb image={p.item.image} width={36} name={p.item.name} number={p.item.localId} />
               <View style={{ flex: 1 }}>
-                <Text style={styles.rowTitle}>{item.name}</Text>
-                <Muted>{op ? item.id : `${item.id} · ${item.cardCount.total} cartas`}</Muted>
+                <Text style={styles.rowTitle} numberOfLines={1}>
+                  {p.item.name}
+                </Text>
+                <Text numberOfLines={1} style={styles.muted}>
+                  {p.item.setName}
+                </Text>
+              </View>
+              <Text style={{ color: (p.m.change7 ?? 0) >= 0 ? colors.positive : colors.negative, fontWeight: '700' }}>
+                {pct(p.m.change7 ?? p.m.change30)}
+              </Text>
+            </Pressable>
+          ))}
+          <Text onPress={() => router.push('/mercado')} style={{ color: colors.accent, fontWeight: '600', marginTop: spacing.sm }}>
+            Ver el análisis completo →
+          </Text>
+        </>
+      ) : null}
+
+      {progress.length ? (
+        <>
+          <SectionTitle>Tus expansiones</SectionTitle>
+          {progress.map(({ set: st, have, pct: p }) => (
+            <Pressable key={st.id} onPress={() => router.push(`/set/${lang}/${st.id}`)} style={{ paddingVertical: spacing.sm }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <Text style={styles.rowTitle} numberOfLines={1}>
+                  {st.name}
+                </Text>
+                <Text style={{ color: p >= 100 ? colors.positive : colors.accent, fontWeight: '700' }}>
+                  {have}/{st.cardCount.total} · {p} %
+                </Text>
+              </View>
+              <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.surfaceAlt, overflow: 'hidden', marginTop: 4 }}>
+                <View style={{ width: `${p}%`, height: 5, backgroundColor: p >= 100 ? colors.positive : colors.accent }} />
               </View>
             </Pressable>
-          )}
+          ))}
+        </>
+      ) : null}
+
+      <SectionTitle>Últimos pregradeos</SectionTitle>
+      <PregradeListShort limit={3} />
+
+      {!collection.length ? (
+        <Card style={{ marginTop: spacing.lg }}>
+          <Text style={styles.rowTitle}>Para empezar</Text>
+          <Muted style={{ marginTop: 4 }}>
+            1. Escanea tus cartas (o búscalas en el Catálogo). 2. Apunta lo que pagaste para ver tu ganancia. 3. Pregradea las buenas para
+            saber si compensa mandarlas a PSA y compañía.
+          </Muted>
+        </Card>
+      ) : null}
+    </ScrollView>
+  );
+}
+
+function Quick({ icon, label, onPress }: { icon: string; label: string; onPress: () => void }) {
+  return (
+    <Pressable
+      onPress={onPress}
+      style={({ pressed }) => ({
+        flex: 1,
+        alignItems: 'center',
+        paddingVertical: spacing.md,
+        borderRadius: radius.md,
+        backgroundColor: colors.surface,
+        borderWidth: 1,
+        borderColor: colors.border,
+        opacity: pressed ? 0.7 : 1,
+      })}
+    >
+      <Text style={{ fontSize: 22 }}>{icon}</Text>
+      <Text numberOfLines={1} style={{ color: colors.text, fontSize: 12, marginTop: 4, fontWeight: '600' }}>
+        {label}
+      </Text>
+    </Pressable>
+  );
+}
+
+function Jewel({ p }: { p: Position }) {
+  return (
+    <Pressable onPress={() => router.push(`/pieza/${p.item.id}`)} style={{ width: 118, marginRight: spacing.sm }}>
+      {p.item.image ? (
+        <Image
+          source={{ uri: p.item.image }}
+          style={{ width: 118, height: 165, borderRadius: 7 }}
+          resizeMode="cover"
+          accessibilityLabel={p.item.name}
         />
+      ) : (
+        <CardThumb image={undefined} width={118} name={p.item.name} number={p.item.localId} />
       )}
-    </View>
+      <Text numberOfLines={1} style={{ color: colors.text, fontWeight: '700', fontSize: 13, marginTop: 4 }}>
+        {p.unit !== undefined ? eur(p.unit) : '—'}
+      </Text>
+      <Text numberOfLines={1} style={{ color: colors.textMuted, fontSize: 11 }}>
+        {p.item.name}
+        {p.item.graded ? ` · ${p.item.graded.company} ${p.item.graded.grade}` : ''}
+      </Text>
+    </Pressable>
   );
 }
 

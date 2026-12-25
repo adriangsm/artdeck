@@ -18,6 +18,7 @@ export function CameraViewfinder({
   hint = 'Coloca la carta dentro del marco',
   guides,
   margin = 0,
+  keepOpen,
 }: {
   onCapture: (card: HTMLCanvasElement) => void;
   onCancel: () => void;
@@ -26,10 +27,13 @@ export function CameraViewfinder({
   guides?: boolean;
   /** Captura también un margen alrededor del marco (fracción del ancho), para ver bien los bordes. */
   margin?: number;
+  /** Escaneo en serie: el visor sigue abierto tras cada foto (con un destello de aviso). */
+  keepOpen?: boolean;
 }) {
   const video = useRef<HTMLVideoElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
+  const [flash, setFlash] = useState(false);
 
   useEffect(() => {
     let stream: MediaStream | null = null;
@@ -39,6 +43,9 @@ export function CameraViewfinder({
       .then((s) => {
         if (cancelled) return s.getTracks().forEach((t) => t.stop());
         stream = s;
+        // Enfoque continuo donde el navegador lo permita (Safari ignora lo que no conoce).
+        const track = s.getVideoTracks()[0];
+        track?.applyConstraints({ advanced: [{ focusMode: 'continuous' } as MediaTrackConstraintSet] }).catch(() => {});
         const v = video.current;
         if (v) {
           v.srcObject = s;
@@ -85,6 +92,10 @@ export function CameraViewfinder({
     out.width = Math.round(sw * k);
     out.height = Math.round(sh * k);
     out.getContext('2d')!.drawImage(v, sx, sy, sw, sh, 0, 0, out.width, out.height);
+    if (keepOpen) {
+      setFlash(true);
+      setTimeout(() => setFlash(false), 180);
+    }
     onCapture(out);
   }
 
@@ -112,6 +123,12 @@ export function CameraViewfinder({
           onLoadedMetadata: () => setReady(true),
           style: { width: '100%', height: '100%', objectFit: 'cover', display: 'block' },
         })}
+        {flash ? (
+          <View
+            pointerEvents="none"
+            style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, backgroundColor: 'rgba(255,255,255,0.6)', zIndex: 2 }}
+          />
+        ) : null}
         <View
           pointerEvents="none"
           style={{ position: 'absolute', top: 0, left: 0, right: 0, bottom: 0, alignItems: 'center', justifyContent: 'center' }}

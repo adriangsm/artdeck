@@ -15,6 +15,10 @@ export interface Settings {
   game?: 'pokemon' | 'onepiece';
   /** IA preferida, si tu servidor tiene alguna configurada. */
   aiProvider?: 'cloudflare' | 'claude';
+  /** Tarifas de gradeo propias (€ por carta), si las de referencia no te valen. */
+  gradingFees?: Record<string, number>;
+  /** Envío y seguro por carta al gradear (€). */
+  gradingShipping?: number;
 }
 
 export interface UserData {
