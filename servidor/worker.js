@@ -13,9 +13,12 @@
  *
  * IA opcional (la app funciona igual sin ella):
  *  - Binding «AI» (Settings → Bindings → Workers AI, nombre AI): IA gratuita de Cloudflare
- *    (cuota diaria gratis). La primera vez hay que aceptar la licencia de Meta desde la app.
+ *    (cuota diaria gratis). Modelo Gemma 4 de Google (licencia Apache 2.0): no hay que aceptar nada.
  *  - ANTHROPIC_API_KEY (Secret) clave de la API de Claude (de pago por uso, aparte de Claude Pro).
  *  - CLAUDE_MODEL      (Text, opcional) modelo de Claude; por defecto claude-opus-5-6.
+ *
+ * Avisos push en el iPhone (opcional):
+ *  - Binding KV «ALERTAS» (Settings → Bindings → KV namespace) y un Cron Trigger cada hora (0 * * * *).
  */
 
 const PPT_BASE = 'https://www.pokemonpricetracker.com/api/v2';
@@ -116,13 +119,13 @@ async function fetchWithRetry(url, init, tries = 3) {
 
 // --- IA opcional -------------------------------------------------------------
 
-const CF_MODEL = '@cf/meta/llama-3.2-11b-vision-instruct';
+const CF_MODEL = '@cf/google/gemma-4-26b-a4b-it';
 const CLAUDE_URL = 'https://api.anthropic.com/v1/messages';
-const MAX_BODY = 3 * 1024 * 1024; // 3 MB
+const MAX_BODY = 4 * 1024 * 1024; // 4 MB (dos fotos)
 const IMAGE_RE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/;
 
 // Límite diario aproximado por instancia (Cloudflare puede tener varias): evita sustos.
-const DAILY_LIMIT = { cloudflare: 300, claude: 60 };
+const DAILY_LIMIT = { cloudflare: 400, claude: 80 };
 const usage = { day: '', cloudflare: 0, claude: 0 };
 function allowUse(provider) {
   const day = new Date().toISOString().slice(0, 10);
@@ -133,12 +136,38 @@ function allowUse(provider) {
 }
 
 const GRADE_PROMPT = `Eres un evaluador experto de cartas coleccionables (Pokémon, One Piece) como los de PSA o Beckett.
-La imagen muestra la carta: a la izquierda el anverso y, si hay, a la derecha el reverso.
-Evalúa SOLO lo que se ve en la foto: esquinas (blanqueo, puntas redondeadas o dobladas), bordes (blanqueo, muescas),
-superficie (rayas, marcas, abolladuras, pliegues, manchas). No evalúes el centrado.
-Usa la escala de subnotas: 10 perfecto, 9.5 casi perfecto, 9 defecto leve, 8 varios defectos leves, 7 defectos visibles, 5 dañada.
-Si la foto no permite ver algo (reflejos, desenfoque, poca resolución), dilo en "comentario" y baja la confianza.
-Escribe defectos y comentario en español, breves y concretos (dónde está cada defecto).`;
+Primera imagen: la carta entera; a la izquierda el anverso y, si hay, a la derecha el reverso.
+Segunda imagen (si hay): primeros planos en una cuadrícula con su etiqueta (esquinas del anverso y del reverso)
+y fotos con luz rasante (luz de lado) que muestran rayas, marcas y abolladuras de la superficie.
+Evalúa SOLO lo que se ve: esquinas (blanqueo, puntas redondeadas o dobladas), bordes (blanqueo, muescas),
+superficie (rayas, marcas, abolladuras, pliegues, manchas, líneas de impresión). No evalúes el centrado.
+Escala de subnotas: 10 perfecto, 9.5 casi perfecto, 9 defecto leve, 8 varios defectos leves, 7 defectos visibles, 5 dañada.
+En "zonas" pon cada zona en la que veas un defecto (o que hayas revisado bien en primer plano), con su nota y el defecto.
+En "peor_defecto" di cuál es el defecto que más baja la nota final y por qué.
+En "repetir" indica qué fotos habría que repetir o añadir para estar seguro (por reflejos, desenfoque o porque faltan) y por qué.
+Si la foto no permite ver algo, dilo y baja la confianza. Escribe en español, breve y concreto.`;
+
+const ZONES = [
+  'anverso_esquina_sup_izq',
+  'anverso_esquina_sup_der',
+  'anverso_esquina_inf_izq',
+  'anverso_esquina_inf_der',
+  'anverso_borde_sup',
+  'anverso_borde_inf',
+  'anverso_borde_izq',
+  'anverso_borde_der',
+  'anverso_superficie',
+  'reverso_esquina_sup_izq',
+  'reverso_esquina_sup_der',
+  'reverso_esquina_inf_izq',
+  'reverso_esquina_inf_der',
+  'reverso_borde_sup',
+  'reverso_borde_inf',
+  'reverso_borde_izq',
+  'reverso_borde_der',
+  'reverso_superficie',
+];
+const RETAKE = ['anverso', 'reverso', 'esquinas', 'rasante'];
 
 const GRADE_SCHEMA = {
   type: 'object',
@@ -147,12 +176,64 @@ const GRADE_SCHEMA = {
     bordes: { type: 'number' },
     superficie: { type: 'number' },
     defectos: { type: 'array', items: { type: 'string' } },
+    zonas: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { zona: { type: 'string', enum: ZONES }, nota: { type: 'number' }, defecto: { type: 'string' } },
+        required: ['zona', 'nota', 'defecto'],
+        additionalProperties: false,
+      },
+    },
+    peor_defecto: { type: 'string' },
+    repetir: {
+      type: 'array',
+      items: {
+        type: 'object',
+        properties: { foto: { type: 'string', enum: RETAKE }, motivo: { type: 'string' } },
+        required: ['foto', 'motivo'],
+        additionalProperties: false,
+      },
+    },
     confianza: { type: 'string', enum: ['baja', 'media', 'alta'] },
     comentario: { type: 'string' },
   },
-  required: ['esquinas', 'bordes', 'superficie', 'defectos', 'confianza', 'comentario'],
+  required: ['esquinas', 'bordes', 'superficie', 'defectos', 'zonas', 'peor_defecto', 'repetir', 'confianza', 'comentario'],
   additionalProperties: false,
 };
+
+const IDENTIFY_PROMPT = `Identifica la carta coleccionable de la foto (Pokémon TCG o One Piece Card Game).
+Lee lo que está impreso: el nombre de la carta, el número (en Pokémon abajo, p. ej. "025/198", "TG05/TG30" o "SWSH050";
+en One Piece abajo a la derecha, p. ej. "OP01-001", "ST10-005", "EB01-012" o "P-034") y el idioma de la carta.
+Si no estás seguro de un dato, déjalo vacío en lugar de inventarlo.`;
+
+const IDENTIFY_SCHEMA = {
+  type: 'object',
+  properties: {
+    juego: { type: 'string', enum: ['pokemon', 'onepiece', 'otro'] },
+    nombre: { type: 'string' },
+    nombre_ingles: { type: 'string' },
+    numero: { type: 'string' },
+    expansion: { type: 'string' },
+    idioma: { type: 'string' },
+  },
+  required: ['juego', 'nombre', 'nombre_ingles', 'numero', 'expansion', 'idioma'],
+  additionalProperties: false,
+};
+
+function cleanIdentify(o, provider) {
+  if (!o || typeof o !== 'object') throw new Error('respuesta sin formato');
+  const str = (v, n) => (typeof v === 'string' ? v.trim().slice(0, n) : '');
+  return {
+    juego: ['pokemon', 'onepiece'].includes(o.juego) ? o.juego : 'otro',
+    nombre: str(o.nombre, 80),
+    nombreIngles: str(o.nombre_ingles, 80),
+    numero: str(o.numero, 30),
+    expansion: str(o.expansion, 80),
+    idioma: str(o.idioma, 10).toLowerCase(),
+    proveedor: provider,
+  };
+}
 
 const ANALYST_PROMPT = `Eres el analista de mercado de ArtDeck, una app de colección de cartas (Pokémon y One Piece).
 Respondes en español, claro y breve (máximo 180 palabras), basándote en el resumen de la colección que te da la app
@@ -170,18 +251,23 @@ function snap(v) {
 function cleanGrade(o, provider) {
   if (!o || typeof o !== 'object') throw new Error('respuesta sin formato');
   const str = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '');
+  const list = (v, n) => (Array.isArray(v) ? v.slice(0, n) : []);
   const out = {
     esquinas: snap(o.esquinas),
     bordes: snap(o.bordes),
     superficie: snap(o.superficie),
-    defectos: Array.isArray(o.defectos)
-      ? o.defectos
-          .filter((d) => typeof d === 'string')
-          .slice(0, 8)
-          .map((d) => d.slice(0, 160))
-      : [],
+    defectos: list(o.defectos, 8)
+      .filter((d) => typeof d === 'string')
+      .map((d) => d.slice(0, 160)),
+    zonas: list(o.zonas, 18)
+      .filter((z) => z && ZONES.includes(z.zona) && snap(z.nota) !== undefined)
+      .map((z) => ({ zona: z.zona, nota: snap(z.nota), defecto: str(z.defecto, 160) })),
+    peorDefecto: str(o.peor_defecto, 300),
+    repetir: list(o.repetir, 4)
+      .filter((r) => r && RETAKE.includes(r.foto))
+      .map((r) => ({ foto: r.foto, motivo: str(r.motivo, 160) })),
     confianza: ['baja', 'media', 'alta'].includes(o.confianza) ? o.confianza : 'baja',
-    comentario: str(o.comentario, 400),
+    comentario: str(o.comentario, 500),
     proveedor: provider,
   };
   if (out.esquinas === undefined || out.bordes === undefined || out.superficie === undefined) throw new Error('faltan notas');
@@ -196,18 +282,14 @@ function firstJson(text) {
   return JSON.parse(text.slice(start, end + 1));
 }
 
+/** Llama al modelo gratuito de Cloudflare y devuelve su texto (admite los dos formatos de respuesta). */
 async function cloudflareRun(env, input) {
-  try {
-    return await env.AI.run(CF_MODEL, input);
-  } catch (e) {
-    const msg = String(e && e.message ? e.message : e);
-    if (/agree|licen[cs]e|acceptable use/i.test(msg)) {
-      const err = new Error('licencia');
-      err.code = 'licencia';
-      throw err;
-    }
-    throw e;
-  }
+  const out = await env.AI.run(CF_MODEL, input);
+  if (out && typeof out.response === 'string') return out.response;
+  const msg = out && Array.isArray(out.choices) && out.choices[0] && out.choices[0].message;
+  if (msg && typeof msg.content === 'string') return msg.content;
+  if (msg && Array.isArray(msg.content)) return msg.content.map((p) => (p && typeof p.text === 'string' ? p.text : '')).join('');
+  return '';
 }
 
 async function claudeRun(env, content, system, schema, maxTokens) {
@@ -261,7 +343,6 @@ async function readJsonBody(request) {
 }
 
 const AI_ERRORS = {
-  licencia: [409, 'Falta aceptar la licencia de Meta para usar la IA gratuita de Cloudflare.'],
   clave: [502, 'La clave de Claude no es válida o no tiene saldo.'],
   limite: [429, 'Se ha alcanzado el límite de uso. Prueba más tarde.'],
   rechazo: [502, 'La IA no ha podido evaluar esta foto. Prueba con otra.'],
@@ -272,17 +353,6 @@ async function handleAi(request, env, pathname, headers) {
   const hasCf = !!env.AI;
   const hasClaude = !!env.ANTHROPIC_API_KEY;
   if (!hasCf && !hasClaude) return json({ error: 'La IA no está configurada en el servidor' }, 501, headers);
-
-  if (pathname === '/ia/licencia') {
-    if (!hasCf) return json({ error: 'La IA de Cloudflare no está activada' }, 501, headers);
-    // Aceptación expresa de la licencia de Llama 3.2 (Meta), pulsada por ti en la app.
-    try {
-      await env.AI.run(CF_MODEL, { prompt: 'agree' });
-    } catch {
-      /* si ya estaba aceptada, el modelo puede responder con un error: no importa */
-    }
-    return json({ ok: true }, 200, headers);
-  }
 
   const body = await readJsonBody(request);
   if (!body || typeof body !== 'object') return json({ error: 'Petición no válida' }, 400, headers);
@@ -295,12 +365,18 @@ async function handleAi(request, env, pathname, headers) {
     if (pathname === '/ia/pregradeo') {
       const image = typeof body.imagen === 'string' ? body.imagen : '';
       if (!IMAGE_RE.test(image)) return json({ error: 'Imagen no válida' }, 400, headers);
+      const details = typeof body.detalles === 'string' && body.detalles ? body.detalles : '';
+      if (details && !IMAGE_RE.test(details)) return json({ error: 'Imagen no válida' }, 400, headers);
+      const images = details ? [image, details] : [image];
       let result;
       if (provider === 'claude') {
         const text = await claudeRun(
           env,
           [
-            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.slice(image.indexOf(',') + 1) } },
+            ...images.map((img) => ({
+              type: 'image',
+              source: { type: 'base64', media_type: 'image/jpeg', data: img.slice(img.indexOf(',') + 1) },
+            })),
             { type: 'text', text: 'Evalúa el estado de esta carta.' },
           ],
           GRADE_PROMPT,
@@ -309,20 +385,69 @@ async function handleAi(request, env, pathname, headers) {
         );
         result = cleanGrade(JSON.parse(text), 'claude');
       } else {
-        const out = await cloudflareRun(env, {
+        const text = await cloudflareRun(env, {
           messages: [
             { role: 'system', content: GRADE_PROMPT },
             {
               role: 'user',
-              content:
-                'Evalúa el estado de esta carta. Responde SOLO con un objeto JSON con las claves esquinas, bordes, superficie (números), defectos (lista de textos), confianza ("baja", "media" o "alta") y comentario (texto).',
+              content: [
+                ...images.map((img) => ({ type: 'image_url', image_url: { url: img } })),
+                {
+                  type: 'text',
+                  text:
+                    'Evalúa el estado de esta carta. Responde SOLO con un objeto JSON con las claves: esquinas, bordes, superficie (números); ' +
+                    'defectos (lista de textos); zonas (lista de objetos {zona, nota, defecto}, con zona uno de: ' +
+                    ZONES.join(', ') +
+                    '); peor_defecto (texto); repetir (lista de objetos {foto, motivo}, con foto uno de: ' +
+                    RETAKE.join(', ') +
+                    '); confianza ("baja", "media" o "alta"); comentario (texto).',
+                },
+              ],
             },
           ],
-          image,
-          max_tokens: 600,
+          max_completion_tokens: 2500,
           temperature: 0.2,
         });
-        result = cleanGrade(firstJson(String(out && out.response ? out.response : '')), 'cloudflare');
+        result = cleanGrade(firstJson(text), 'cloudflare');
+      }
+      return json(result, 200, headers);
+    }
+
+    if (pathname === '/ia/identificar') {
+      const image = typeof body.imagen === 'string' ? body.imagen : '';
+      if (!IMAGE_RE.test(image)) return json({ error: 'Imagen no válida' }, 400, headers);
+      let result;
+      if (provider === 'claude') {
+        const text = await claudeRun(
+          env,
+          [
+            { type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: image.slice(image.indexOf(',') + 1) } },
+            { type: 'text', text: '¿Qué carta es?' },
+          ],
+          IDENTIFY_PROMPT,
+          IDENTIFY_SCHEMA,
+          8000,
+        );
+        result = cleanIdentify(JSON.parse(text), 'claude');
+      } else {
+        const text = await cloudflareRun(env, {
+          messages: [
+            { role: 'system', content: IDENTIFY_PROMPT },
+            {
+              role: 'user',
+              content: [
+                { type: 'image_url', image_url: { url: image } },
+                {
+                  type: 'text',
+                  text: '¿Qué carta es? Responde SOLO con un objeto JSON con las claves juego ("pokemon", "onepiece" u "otro"), nombre, nombre_ingles, numero, expansion e idioma (código de 2 letras, p. ej. "es", "en", "ja").',
+                },
+              ],
+            },
+          ],
+          max_completion_tokens: 800,
+          temperature: 0.1,
+        });
+        result = cleanIdentify(firstJson(text), 'cloudflare');
       }
       return json(result, 200, headers);
     }
@@ -336,14 +461,13 @@ async function handleAi(request, env, pathname, headers) {
       if (provider === 'claude') {
         answer = await claudeRun(env, [{ type: 'text', text: prompt }], ANALYST_PROMPT, null, 8000);
       } else {
-        const out = await cloudflareRun(env, {
+        answer = await cloudflareRun(env, {
           messages: [
             { role: 'system', content: ANALYST_PROMPT },
             { role: 'user', content: prompt },
           ],
-          max_tokens: 500,
+          max_completion_tokens: 1200,
         });
-        answer = String(out && out.response ? out.response : '');
       }
       return json({ respuesta: answer.slice(0, 3000), proveedor: provider }, 200, headers);
     }
@@ -355,7 +479,290 @@ async function handleAi(request, env, pathname, headers) {
   return json({ error: 'Ruta no encontrada' }, 404, headers);
 }
 
+// ---------------------------------------------------------------------------
+// Avisos push en el iPhone (opcional). Necesita:
+//  - Un espacio KV enlazado con el nombre ALERTAS (Bindings → KV namespace).
+//  - Un «Cron Trigger» (Settings → Triggers), por ejemplo cada hora: 0 * * * *
+// Las claves VAPID (las que identifican a tu servidor ante Apple) se crean solas
+// la primera vez y se guardan en ese KV: no tienes que generar nada.
+// ---------------------------------------------------------------------------
+
+const PUSH_HOSTS = /^(web\.push\.apple\.com|fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9-]+\.notify\.windows\.com)$/;
+const MAX_SUBS = 20;
+const MAX_WATCH = 1500;
+const CARDS_PER_RUN = 25; // el plan gratuito permite 50 peticiones externas y 10 ms de CPU por ejecución
+
+const b64u = {
+  enc(buf) {
+    const bytes = buf instanceof Uint8Array ? buf : new Uint8Array(buf);
+    let s = '';
+    for (const b of bytes) s += String.fromCharCode(b);
+    return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  },
+  dec(str) {
+    const s = atob(str.replace(/-/g, '+').replace(/_/g, '/') + '==='.slice((str.length + 3) % 4));
+    const out = new Uint8Array(s.length);
+    for (let i = 0; i < s.length; i++) out[i] = s.charCodeAt(i);
+    return out;
+  },
+};
+const utf8 = (s) => new TextEncoder().encode(s);
+const concat = (...parts) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0));
+  let o = 0;
+  for (const p of parts) {
+    out.set(p, o);
+    o += p.length;
+  }
+  return out;
+};
+
+async function hmac(key, data) {
+  const k = await crypto.subtle.importKey('raw', key, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  return new Uint8Array(await crypto.subtle.sign('HMAC', k, data));
+}
+
+/** Claves VAPID del servidor: se crean la primera vez y se guardan en KV. */
+async function vapidKeys(env) {
+  const saved = await env.ALERTAS.get('vapid', 'json');
+  if (saved && saved.d && saved.x && saved.y) return saved;
+  const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+  const jwk = await crypto.subtle.exportKey('jwk', pair.privateKey);
+  const keys = { d: jwk.d, x: jwk.x, y: jwk.y };
+  await env.ALERTAS.put('vapid', JSON.stringify(keys));
+  return keys;
+}
+const vapidPublic = (k) => b64u.enc(concat(new Uint8Array([4]), b64u.dec(k.x), b64u.dec(k.y)));
+
+async function vapidAuth(env, endpoint, keys) {
+  const aud = new URL(endpoint).origin;
+  const header = b64u.enc(utf8(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const sub = (env.ALLOWED_ORIGIN || '').replace(/\/$/, '') || 'https://github.com';
+  const claims = b64u.enc(utf8(JSON.stringify({ aud, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub })));
+  const key = await crypto.subtle.importKey(
+    'jwk',
+    { kty: 'EC', crv: 'P-256', d: keys.d, x: keys.x, y: keys.y, ext: true },
+    { name: 'ECDSA', namedCurve: 'P-256' },
+    false,
+    ['sign'],
+  );
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, utf8(`${header}.${claims}`)));
+  return `vapid t=${header}.${claims}.${b64u.enc(sig)}, k=${vapidPublic(keys)}`;
+}
+
+/** Cifra el aviso para el móvil (RFC 8291, aes128gcm). */
+async function encryptPush(sub, payload) {
+  const uaPublic = b64u.dec(sub.keys.p256dh);
+  const authSecret = b64u.dec(sub.keys.auth);
+  const local = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPublic = new Uint8Array(await crypto.subtle.exportKey('raw', local.publicKey));
+  const uaKey = await crypto.subtle.importKey('raw', uaPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: uaKey }, local.privateKey, 256));
+  const prkKey = await hmac(authSecret, shared);
+  const ikm = await hmac(prkKey, concat(utf8('WebPush: info\0'), uaPublic, asPublic, new Uint8Array([1])));
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const prk = await hmac(salt, ikm);
+  const cek = (await hmac(prk, concat(utf8('Content-Encoding: aes128gcm\0'), new Uint8Array([1])))).slice(0, 16);
+  const nonce = (await hmac(prk, concat(utf8('Content-Encoding: nonce\0'), new Uint8Array([1])))).slice(0, 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const plain = concat(utf8(payload), new Uint8Array([2]));
+  const cipher = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, plain));
+  const rs = new Uint8Array([0, 0, 16, 0]); // 4096
+  return concat(salt, rs, new Uint8Array([asPublic.length]), asPublic, cipher);
+}
+
+async function sendPush(env, sub, message) {
+  const keys = await vapidKeys(env);
+  const body = await encryptPush(sub, JSON.stringify(message));
+  const res = await fetch(sub.endpoint, {
+    method: 'POST',
+    headers: {
+      Authorization: await vapidAuth(env, sub.endpoint, keys),
+      'Content-Encoding': 'aes128gcm',
+      'Content-Type': 'application/octet-stream',
+      TTL: '86400',
+      Urgency: 'normal',
+    },
+    body,
+  });
+  return res.status;
+}
+
+async function subId(endpoint) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(endpoint)));
+  return [...h.slice(0, 16)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function cleanSubscription(s) {
+  if (!s || typeof s !== 'object' || typeof s.endpoint !== 'string' || s.endpoint.length > 1000) return null;
+  let u;
+  try {
+    u = new URL(s.endpoint);
+  } catch {
+    return null;
+  }
+  if (u.protocol !== 'https:' || !PUSH_HOSTS.test(u.hostname)) return null;
+  const k = s.keys || {};
+  const okKey = (v, min, max) => typeof v === 'string' && /^[A-Za-z0-9_-]+$/.test(v) && v.length >= min && v.length <= max;
+  if (!okKey(k.p256dh, 80, 100) || !okKey(k.auth, 16, 30)) return null;
+  return { endpoint: s.endpoint, keys: { p256dh: k.p256dh, auth: k.auth } };
+}
+
+const LANG_RE = /^(es|en|fr|de|it|pt-br|ja|ko|zh-tw|zh-cn|id|th)$/;
+function cleanWatch(list) {
+  if (!Array.isArray(list)) return [];
+  const out = [];
+  for (const w of list.slice(0, MAX_WATCH)) {
+    if (!w || typeof w !== 'object') continue;
+    if (typeof w.lang !== 'string' || !LANG_RE.test(w.lang)) continue;
+    if (typeof w.cardId !== 'string' || !/^[A-Za-z0-9._-]{2,40}$/.test(w.cardId)) continue;
+    const target = typeof w.target === 'number' && w.target > 0 && w.target < 1e6 ? w.target : undefined;
+    out.push({
+      lang: w.lang,
+      cardId: w.cardId,
+      holo: w.holo === true,
+      name: typeof w.name === 'string' ? w.name.slice(0, 60) : w.cardId,
+      kind: w.kind === 'deseo' ? 'deseo' : 'coleccion',
+      ...(target ? { target } : {}),
+    });
+  }
+  return out;
+}
+
+async function handlePush(request, env, pathname, headers) {
+  if (!env.ALERTAS) return json({ error: 'Los avisos no están activados en el servidor (falta el KV «ALERTAS»)' }, 501, headers);
+  if (pathname === '/push/clave') return json({ clave: vapidPublic(await vapidKeys(env)) }, 200, headers);
+  const body = await readJsonBody(request);
+  const sub = cleanSubscription(body && body.suscripcion);
+  if (!sub) return json({ error: 'Suscripción no válida' }, 400, headers);
+  const id = await subId(sub.endpoint);
+  const key = `sub:${id}`;
+  if (pathname === '/push/baja') {
+    await env.ALERTAS.delete(key);
+    return json({ ok: true }, 200, headers);
+  }
+  if (pathname === '/push/prueba') {
+    const saved = await env.ALERTAS.get(key, 'json');
+    if (!saved) return json({ error: 'Primero activa los avisos' }, 404, headers);
+    const status = await sendPush(env, sub, {
+      title: 'ArtDeck',
+      body: '¡Los avisos funcionan! Te escribiré cuando una carta cambie de precio.',
+      url: '/artdeck/',
+    });
+    return json({ ok: status >= 200 && status < 300, estado: status }, 200, headers);
+  }
+  if (pathname === '/push/suscribir') {
+    const existing = await env.ALERTAS.get(key, 'json');
+    if (!existing) {
+      const list = await env.ALERTAS.list({ prefix: 'sub:', limit: MAX_SUBS + 1 });
+      if (list.keys.length >= MAX_SUBS) return json({ error: 'Demasiados dispositivos con avisos' }, 429, headers);
+    }
+    const threshold = typeof body.umbral === 'number' && body.umbral >= 5 && body.umbral <= 100 ? body.umbral : 15;
+    const watch = cleanWatch(body.cartas);
+    const state = existing && existing.state ? existing.state : {};
+    await env.ALERTAS.put(key, JSON.stringify({ sub, watch, threshold, state, updated: new Date().toISOString() }));
+    return json({ ok: true, cartas: watch.length }, 200, headers);
+  }
+  return json({ error: 'Ruta no encontrada' }, 404, headers);
+}
+
+/** Precio de tendencia de Cardmarket en TCGdex (el mismo que usa la app). */
+async function tcgdexTrend(lang, cardId, holo) {
+  const res = await fetch(`https://api.tcgdex.net/v2/${lang}/cards/${encodeURIComponent(cardId)}`, {
+    headers: { Accept: 'application/json', 'User-Agent': 'ArtDeck/1.2' },
+  });
+  if (!res.ok) return undefined;
+  const c = await res.json();
+  const cm = c && c.pricing && c.pricing.cardmarket;
+  if (!cm) return undefined;
+  const v = holo ? (cm['trend-holo'] ?? cm.trend) : (cm.trend ?? cm['trend-holo']);
+  return typeof v === 'number' && v > 0 ? v : undefined;
+}
+
+const eurTxt = (n) => `${n.toFixed(2).replace('.', ',')} €`;
+
+/** Revisión periódica (Cron Trigger): unas pocas cartas en cada pasada, por turnos. */
+async function checkAlerts(env) {
+  if (!env.ALERTAS) return;
+  const list = await env.ALERTAS.list({ prefix: 'sub:', limit: MAX_SUBS });
+  const subs = [];
+  for (const k of list.keys) {
+    const v = await env.ALERTAS.get(k.name, 'json');
+    if (v && v.sub && Array.isArray(v.watch)) subs.push({ key: k.name, ...v });
+  }
+  if (!subs.length) return;
+  // Todas las cartas a vigilar, sin repetir, y en qué punto de la vuelta vamos.
+  const all = [...new Map(subs.flatMap((s) => s.watch).map((w) => [`${w.lang}:${w.cardId}:${w.holo ? 'h' : 'n'}`, w])).entries()];
+  const cursor = Number((await env.ALERTAS.get('cursor')) || 0) % Math.max(1, all.length);
+  const batch = all.slice(cursor, cursor + CARDS_PER_RUN - subs.length);
+  if (batch.length) await env.ALERTAS.put('cursor', String((cursor + batch.length) % all.length));
+  const prices = new Map();
+  for (const [k, w] of batch) {
+    try {
+      const p = await tcgdexTrend(w.lang, w.cardId, w.holo);
+      if (p !== undefined) prices.set(k, p);
+    } catch {
+      /* seguimos con las demás */
+    }
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  for (const s of subs) {
+    const lines = [];
+    let changed = false;
+    for (const w of s.watch) {
+      const k = `${w.lang}:${w.cardId}:${w.holo ? 'h' : 'n'}`;
+      const price = prices.get(k);
+      if (price === undefined) continue;
+      const st = s.state[k] || {};
+      if (w.kind === 'deseo' && w.target && price <= w.target) {
+        // Un aviso por semana como mucho para cada deseo.
+        if (!st.notified || Date.parse(today) - Date.parse(st.notified) >= 7 * 86400000) {
+          lines.push(`🎯 ${w.name} está a ${eurTxt(price)} (tu objetivo: ${eurTxt(w.target)})`);
+          st.notified = today;
+          changed = true;
+        }
+      } else if (w.kind === 'coleccion') {
+        if (!st.ref) {
+          st.ref = price;
+          changed = true;
+        } else {
+          const pct = ((price - st.ref) / st.ref) * 100;
+          if (Math.abs(pct) >= s.threshold) {
+            lines.push(
+              `${pct > 0 ? '📈' : '📉'} ${w.name}: ${pct > 0 ? '+' : ''}${Math.round(pct)} % (${eurTxt(st.ref)} → ${eurTxt(price)})`,
+            );
+            st.ref = price;
+            changed = true;
+          }
+        }
+      }
+      s.state[k] = st;
+    }
+    if (lines.length) {
+      const status = await sendPush(env, s.sub, {
+        title: lines.length === 1 ? 'ArtDeck · aviso de precio' : `ArtDeck · ${lines.length} avisos de precio`,
+        body: lines.slice(0, 4).join('\n') + (lines.length > 4 ? `\n…y ${lines.length - 4} más` : ''),
+        url: '/artdeck/alertas',
+      }).catch(() => 0);
+      // La suscripción ya no existe (app borrada o avisos desactivados).
+      if (status === 404 || status === 410) {
+        await env.ALERTAS.delete(s.key);
+        continue;
+      }
+    }
+    if (changed)
+      await env.ALERTAS.put(
+        s.key,
+        JSON.stringify({ sub: s.sub, watch: s.watch, threshold: s.threshold, state: s.state, updated: s.updated }),
+      );
+  }
+}
+
 export default {
+  async scheduled(event, env, ctx) {
+    ctx.waitUntil(checkAlerts(env));
+  },
+
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     const origin = request.headers.get('Origin') || '';
@@ -370,6 +777,7 @@ export default {
           origenConfigurado: !!allowed,
           claveConfigurada: !!env.PPT_API_KEY,
           ia: { cloudflare: !!env.AI, claude: !!env.ANTHROPIC_API_KEY },
+          avisos: !!env.ALERTAS,
         },
         200,
         headers,
@@ -377,8 +785,21 @@ export default {
     }
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
     const isAi = url.pathname.startsWith('/ia/');
-    if (request.method !== 'GET' && !(isAi && request.method === 'POST')) return json({ error: 'Método no permitido' }, 405, headers);
+    const isPush = url.pathname.startsWith('/push/');
+    if (request.method !== 'GET' && !((isAi || isPush) && request.method === 'POST'))
+      return json({ error: 'Método no permitido' }, 405, headers);
     if (!allowed || origin !== allowed) return json({ error: 'Origen no permitido' }, 403, headers);
+    if (isPush) {
+      const getOk = url.pathname === '/push/clave' && request.method === 'GET';
+      if (!getOk && request.method !== 'POST') return json({ error: 'Método no permitido' }, 405, headers);
+      if (!getOk && !/^application\/json/.test(request.headers.get('content-type') || ''))
+        return json({ error: 'Petición no válida' }, 415, headers);
+      try {
+        return await handlePush(request, env, url.pathname, headers);
+      } catch {
+        return json({ error: 'No se pudo completar la petición de avisos' }, 500, headers);
+      }
+    }
     if (isAi) {
       if (request.method !== 'POST') return json({ error: 'Método no permitido' }, 405, headers);
       if (!/^application\/json/.test(request.headers.get('content-type') || '')) return json({ error: 'Petición no válida' }, 415, headers);

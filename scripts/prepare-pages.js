@@ -53,6 +53,32 @@ const walk = (dir) => {
 };
 walk(out);
 
+// Service worker: lista de archivos de la app para que funcione sin conexión
+// y una versión nueva en cada publicación (así se actualiza bien).
+const swPath = path.join(out, 'sw.js');
+if (fs.existsSync(swPath)) {
+  const files = [];
+  const list = (dir) => {
+    for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, e.name);
+      const rel = path.relative(out, p).split(path.sep).join('/');
+      if (e.isDirectory()) {
+        if (rel !== 'ocr') list(p);
+      } else if (!/^(sw\.js|404\.html|\.nojekyll)$/.test(rel) && !/\.map$/.test(rel)) files.push(rel);
+    }
+  };
+  list(out);
+  const hash = require('crypto').createHash('sha256');
+  for (const f of files.sort()) hash.update(f).update(fs.readFileSync(path.join(out, f)));
+  const version = hash.digest('hex').slice(0, 12);
+  const sw = fs
+    .readFileSync(swPath, 'utf8')
+    .replace("'__VERSION__'", JSON.stringify(version))
+    .replace('self.__PRECACHE || []', JSON.stringify(files));
+  fs.writeFileSync(swPath, sw);
+  console.log(`Service worker: versión ${version}, ${files.length} archivos para usar sin conexión.`);
+}
+
 fs.writeFileSync(path.join(out, '.nojekyll'), '');
 fs.copyFileSync(path.join(out, 'index.html'), path.join(out, '404.html'));
 console.log(`Listo para GitHub Pages (${changed} archivo(s) corregidos).`);
