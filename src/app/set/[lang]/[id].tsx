@@ -163,6 +163,14 @@ export default function SetScreen() {
           ) : (
             <Text style={{ color: colors.positive, fontWeight: '700', marginTop: 4 }}>🏆 ¡Expansión completa!</Text>
           )}
+          {ownedCount < set.cards.length ? (
+            <Text
+              onPress={() => router.push({ pathname: '/objetivos', params: { lang, set: id, name: set.name || set.id } })}
+              style={{ color: colors.accent, fontWeight: '600', marginTop: 4 }}
+            >
+              🎯 Ponerme un objetivo (con presupuesto) →
+            </Text>
+          ) : null}
         </View>
         {promo ? (
           <Pressable

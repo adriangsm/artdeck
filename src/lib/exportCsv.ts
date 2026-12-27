@@ -94,15 +94,29 @@ export function transactionsCsv(list: Transaction[]): string {
 
 export function sealedCsv(list: SealedItem[]): string {
   return toCsv(
-    ['Producto', 'Tipo', 'Juego', 'Idioma', 'Cantidad', 'Pagado (€/u)', 'Valor (€/u)', 'Valor actualizado', 'Notas'],
+    [
+      'Producto',
+      'Lista',
+      'Tipo',
+      'Juego',
+      'Idioma',
+      'Cantidad',
+      'Pagado (€/u)',
+      'Valor (€/u)',
+      'Fuente del valor',
+      'Valor actualizado',
+      'Notas',
+    ],
     list.map((s) => [
       s.name,
+      s.wanted ? 'Quiero' : 'Tengo',
       SEALED_KINDS.find((k) => k.code === s.kind)?.label ?? s.kind,
       s.game === 'onepiece' ? 'One Piece' : 'Pokémon',
       languageLabel(s.lang),
       String(s.quantity),
       s.purchasePrice,
       s.marketPrice,
+      s.priceSource === 'tcgplayer' ? 'TCGplayer (EE. UU.)' : s.marketPrice !== undefined ? 'A mano' : '',
       s.priceDate?.slice(0, 10),
       s.notes,
     ]),

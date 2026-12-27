@@ -1,7 +1,7 @@
 import { Platform } from 'react-native';
 import type { PriceHistory } from './history';
 import { DEFAULT_DATA, type UserData } from './storage';
-import { GRADING_COMPANIES, SEALED_KINDS, type SealedItem } from './types';
+import { GRADING_COMPANIES, SEALED_KINDS, type SealedItem, type SealedRef } from './types';
 
 // Copia de seguridad en un archivo JSON. Importante en la versión web:
 // los datos viven en el navegador del móvil y conviene guardarlos aparte.
@@ -172,6 +172,19 @@ function cleanPregrade(p: unknown) {
   return { date, front, back: str(r.back, 10), grades };
 }
 
+function cleanSealedRef(raw: unknown): SealedRef | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const cat = r.cat === 'pokemon' || r.cat === 'pokemon-jp' || r.cat === 'onepiece' ? r.cat : undefined;
+  const int = (v: unknown, max: number) => (typeof v === 'number' && Number.isInteger(v) && v > 0 && v < max ? v : undefined);
+  const group = int(r.group, 1e7);
+  const product = int(r.product, 1e9);
+  if (!cat || !group || !product) return undefined;
+  const image =
+    typeof r.image === 'string' && /^https:\/\/tcgplayer-cdn\.tcgplayer\.com\/product\/\d+_\d+w\.jpg$/.test(r.image) ? r.image : undefined;
+  return { cat, group, product, set: str(r.set, 100), image };
+}
+
 function cleanSealed(list: unknown): SealedItem[] {
   if (!Array.isArray(list)) return [];
   const kinds = SEALED_KINDS.map((k) => k.code as string);
@@ -192,6 +205,11 @@ function cleanSealed(list: unknown): SealedItem[] {
       purchasePrice: num(r.purchasePrice),
       marketPrice: num(r.marketPrice),
       priceDate: str(r.priceDate, 30),
+      priceSource: r.priceSource === 'tcgplayer' ? 'tcgplayer' : r.priceSource === 'manual' ? 'manual' : undefined,
+      usd: num(r.usd),
+      tcg: cleanSealedRef(r.tcg),
+      wanted: r.wanted === true ? true : undefined,
+      target: num(r.target),
       notes: str(r.notes, 1000),
       addedAt: str(r.addedAt, 30) ?? new Date().toISOString(),
     });
@@ -214,6 +232,39 @@ function cleanSettings(s: unknown): UserData['settings'] {
     sellFixed: num(r.sellFixed),
     cloudCode: typeof r.cloudCode === 'string' && /^[A-Z2-9-]{20,40}$/.test(r.cloudCode) ? r.cloudCode : undefined,
     cloudLast: str(r.cloudLast, 30),
+    releaseAlerts: Array.isArray(r.releaseAlerts)
+      ? r.releaseAlerts
+          .filter(
+            (x): x is { name: string; date: string } =>
+              !!x && typeof x.name === 'string' && typeof x.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(x.date),
+          )
+          .slice(0, 30)
+          .map((x) => ({ name: x.name.slice(0, 100), date: x.date }))
+      : undefined,
+    goals: Array.isArray(r.goals)
+      ? r.goals
+          .filter(
+            (g): g is { lang: string; setId: string; setName: string; budget: number } =>
+              !!g &&
+              typeof g.lang === 'string' &&
+              typeof g.setId === 'string' &&
+              /^[A-Za-z0-9._:-]{1,40}$/.test(g.setId) &&
+              num(g.budget) !== undefined,
+          )
+          .slice(0, 20)
+          .map((g) => ({ lang: g.lang.slice(0, 10), setId: g.setId, setName: String(g.setName ?? '').slice(0, 100), budget: g.budget }))
+      : undefined,
+    showcase:
+      r.showcase &&
+      typeof r.showcase === 'object' &&
+      /^[a-f0-9]{24}$/.test(String((r.showcase as Record<string, unknown>).id)) &&
+      /^[a-f0-9]{48}$/.test(String((r.showcase as Record<string, unknown>).token))
+        ? {
+            id: String((r.showcase as Record<string, unknown>).id),
+            token: String((r.showcase as Record<string, unknown>).token),
+            published: str((r.showcase as Record<string, unknown>).published, 30) ?? '',
+          }
+        : undefined,
   };
 }
 

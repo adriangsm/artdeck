@@ -15,12 +15,6 @@ export default function GradeHubScreen() {
         primary
       />
       <Big
-        icon="➕"
-        title="Solo escanear para añadir a la colección"
-        text="Para meter cartas rápido, una detrás de otra."
-        onPress={() => router.push('/escanear')}
-      />
-      <Big
         icon="🔍"
         title="Pregradear sin escanear"
         text="Si ya sabes qué carta es o solo quieres medir el centrado."

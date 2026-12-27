@@ -247,6 +247,11 @@ export default function ItemScreen() {
         }
       />
       <Button
+        label="📝 Crear anuncio para vender"
+        variant="secondary"
+        onPress={() => router.push({ pathname: '/anuncio', params: { id: item.id } })}
+      />
+      <Button
         label="Quitar de mi colección"
         variant="danger"
         onPress={() => {

@@ -39,13 +39,20 @@ export default function RootLayout() {
           <Stack.Screen name="escanear" options={{ title: 'Escanear carta' }} />
           <Stack.Screen name="pregradeo" options={{ title: 'Pregradeo' }} />
           <Stack.Screen name="pieza/[id]" options={{ title: 'En tu colección' }} />
-          <Stack.Screen name="sellado" options={{ title: 'Producto sellado' }} />
+          <Stack.Screen name="sellado/index" options={{ title: 'Producto sellado' }} />
+          <Stack.Screen name="sellado/buscar" options={{ title: 'Buscar sellado' }} />
+          <Stack.Screen name="sellado/[id]" options={{ title: 'Tu sellado' }} />
           <Stack.Screen name="pregradeos/index" options={{ title: 'Tus pregradeos' }} />
           <Stack.Screen name="asistente" options={{ title: 'Asistente' }} />
           <Stack.Screen name="ganancias" options={{ title: 'Ganancias reales' }} />
           <Stack.Screen name="informe" options={{ title: 'Tu semana' }} />
           <Stack.Screen name="oferta" options={{ title: '¿Es buena oferta?' }} />
           <Stack.Screen name="autenticidad" options={{ title: '¿Es auténtica?' }} />
+          <Stack.Screen name="feria" options={{ title: 'Modo feria' }} />
+          <Stack.Screen name="lanzamientos" options={{ title: 'Lanzamientos' }} />
+          <Stack.Screen name="objetivos" options={{ title: 'Objetivos' }} />
+          <Stack.Screen name="anuncio" options={{ title: 'Anuncio para vender' }} />
+          <Stack.Screen name="escaparate" options={{ title: 'Escaparate' }} />
           <Stack.Screen name="pregradeos/[id]" options={{ title: 'Pregradeo' }} />
         </Stack>
         <PwaBanners />

@@ -185,6 +185,27 @@ export default function CatalogScreen() {
         <Muted style={{ marginTop: spacing.sm }}>
           {op ? 'One Piece · catálogo en inglés · precios de TCGplayer en €' : `Pokémon · catálogo en ${languageLabel(lang)}`}
         </Muted>
+        {results === null ? (
+          <Pressable
+            onPress={() =>
+              router.push({ pathname: '/sellado/buscar', params: { cat: op ? 'onepiece' : lang === 'ja' ? 'pokemon-jp' : 'pokemon' } })
+            }
+            accessibilityLabel="Producto sellado con precios"
+            style={{
+              marginTop: spacing.sm,
+              padding: spacing.md,
+              borderRadius: 10,
+              borderWidth: 1,
+              borderColor: colors.border,
+              backgroundColor: colors.surface,
+              flexDirection: 'row',
+              alignItems: 'center',
+            }}
+          >
+            <Text style={{ color: colors.text, fontWeight: '600', flex: 1 }}>📦 Producto sellado: cajas, ETB, sobres… con precio</Text>
+            <Text style={{ color: colors.textMuted, fontSize: 18 }}>›</Text>
+          </Pressable>
+        ) : null}
         {results !== null ? (
           <>
             <OptionBar label="Ordenar" options={sortOptions} value={sort} onChange={setSort} />

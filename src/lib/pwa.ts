@@ -115,11 +115,11 @@ export async function enablePush(watch: WatchItem[], threshold: number): Promise
 }
 
 /** Actualiza en el servidor la lista de cartas vigiladas (si los avisos están activos). */
-export async function syncPush(watch: WatchItem[], threshold: number): Promise<boolean> {
+export async function syncPush(watch: WatchItem[], threshold: number, releases: { name: string; date: string }[] = []): Promise<boolean> {
   if (!swSupported() || !getServerUrl()) return false;
   const sub = await currentSubscription();
   if (!sub) return false;
-  await post('/push/suscribir', { suscripcion: sub.toJSON(), cartas: watch, umbral: threshold });
+  await post('/push/suscribir', { suscripcion: sub.toJSON(), cartas: watch, umbral: threshold, lanzamientos: releases });
   return true;
 }
 

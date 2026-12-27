@@ -54,15 +54,30 @@ export async function scanPhoto(photo: HTMLCanvasElement, o: ScanOptions): Promi
   };
   // 1) La ilustración: rápida y no depende de leer letras pequeñas.
   let art: ArtMatch | null = null;
-  if (o.game === 'pokemon') {
-    o.onStatus('Mirando la ilustración…');
-    art = await matchArt(photo, o.framed, o.lang).catch(() => null);
+  o.onStatus('Mirando la ilustración…');
+  art = await matchArt(photo, o.framed, o.lang, o.game).catch(() => null);
+  check();
+  // ¿Es en realidad del otro juego? Se compara con el índice del otro juego si este no lo tiene claro.
+  const topD = art?.hits[0]?.d ?? 1;
+  if (!(art?.sure && topD < 0.2)) {
+    const other: ScanGame = o.game === 'onepiece' ? 'pokemon' : 'onepiece';
+    const alt = await matchArt(photo, o.framed, o.lang, other).catch(() => null);
     check();
-    if (art?.sure && art.group.length === 1) {
-      const r = await artOutcome(art.group, o.lang, true);
+    if (alt?.sure && alt.group.length && (alt.hits[0]?.d ?? 1) < topD - 0.05) {
+      const r = other === 'onepiece' ? await opArtOutcome(alt.group, true) : await artOutcome(alt.group, o.lang, true);
       check();
-      if (r) return { ...r, print: art.print };
+      if (r)
+        return {
+          ...r,
+          print: alt.print,
+          note: other === 'onepiece' ? 'Parece de One Piece: he cambiado de juego.' : 'Parece de Pokémon: he cambiado de juego.',
+        };
     }
+  }
+  if (art?.sure && art.group.length === 1) {
+    const r = o.game === 'onepiece' ? await opArtOutcome(art.group, true) : await artOutcome(art.group, o.lang, true);
+    check();
+    if (r) return { ...r, print: art.print };
   }
   const print = art?.print;
 
@@ -348,7 +363,7 @@ async function artOutcome(entries: ArtEntry[], lang: string, sure: boolean): Pro
  *  - si el lector no encontró nada exacto, se proponen las de la ilustración.
  */
 async function combineArt(out: ScanOutcome, art: ArtMatch, lang: string): Promise<ScanOutcome> {
-  if (out.game !== 'pokemon') return out;
+  if (out.game === 'onepiece') return combineOpArt(out, art);
   const ids = new Set(art.hits.map((h) => h.id));
   if (art.sure && art.group.length) {
     const groupIds = new Set(art.group.map((g) => g.id));
@@ -377,6 +392,63 @@ async function combineArt(out: ScanOutcome, art: ArtMatch, lang: string): Promis
         note: 'Por la ilustración, puede ser una de estas.',
       };
     }
+  }
+  return out;
+}
+
+/** Candidatas de One Piece a partir de entradas del índice de ilustraciones (ids «op:…»). */
+async function opArtOutcome(entries: ArtEntry[], sure: boolean): Promise<ScanOutcome | null> {
+  const { getOpRaw } = await import('./onepiece');
+  const found = await Promise.all(entries.slice(0, 8).map((e) => getOpRaw(e.id).catch(() => null)));
+  const candidates: ScanCandidate[] = found
+    .filter((f): f is NonNullable<typeof f> => !!f)
+    .map(({ card }) => ({
+      id: `op:${card.card_image_id}`,
+      localId: card.card_set_id,
+      name: card.card_name,
+      image: card.card_image,
+      setName: card.set_name ?? card.set_id ?? '',
+      numberMatch: true,
+      nameMatch: sure && entries.length === 1,
+    }));
+  if (!candidates.length) return null;
+  const top = candidates[0];
+  return {
+    game: 'onepiece',
+    lang: 'en',
+    candidates,
+    name: top.name,
+    number: top.localId,
+    via: 'imagen',
+    note: candidates.length > 1 ? 'Esta ilustración sale en varias versiones: elige la tuya (mira el código de abajo).' : undefined,
+  };
+}
+
+/** One Piece: el código leído decide entre versiones con la misma ilustración; la ilustración, entre versiones del mismo código. */
+async function combineOpArt(out: ScanOutcome, art: ArtMatch): Promise<ScanOutcome> {
+  const hitIds = new Set(art.hits.map((h) => h.id));
+  if (art.sure && art.group.length) {
+    const groupIds = new Set(art.group.map((g) => g.id));
+    const exact = out.candidates.filter((c) => groupIds.has(c.id) && c.numberMatch);
+    if (exact.length === 1) return { ...out, via: 'ocr', candidates: [{ ...exact[0], nameMatch: true }] };
+    return (await opArtOutcome(art.group, true)) ?? out;
+  }
+  // Mismo código con varias versiones (normal, alternativas): la ilustración elige.
+  const agreed = out.candidates.filter((c) => hitIds.has(c.id));
+  if (agreed.length) {
+    const best = [...agreed].sort(
+      (a, b) => (art.hits.find((h) => h.id === a.id)?.d ?? 1) - (art.hits.find((h) => h.id === b.id)?.d ?? 1),
+    )[0];
+    return { ...out, candidates: [{ ...best, numberMatch: true, nameMatch: true }, ...out.candidates.filter((c) => c !== best)] };
+  }
+  if (!out.candidates.some((c) => c.numberMatch) && art.hits.length) {
+    const r = await opArtOutcome(art.hits.slice(0, 4), false);
+    if (r)
+      return {
+        ...r,
+        candidates: [...r.candidates, ...out.candidates.filter((c) => !r.candidates.some((x) => x.id === c.id))],
+        note: 'Por la ilustración, puede ser una de estas.',
+      };
   }
   return out;
 }

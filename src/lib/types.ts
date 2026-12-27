@@ -81,7 +81,19 @@ export const SEALED_KINDS: { code: SealedKind; label: string }[] = [
   { code: 'otro', label: 'Otro' },
 ];
 
-/** Producto sellado (sin fuente de precios gratuita: el valor lo pones tú). */
+/** Catálogos de sellado de TCGplayer (vía tu servidor). */
+export type SealedCatalog = 'pokemon' | 'pokemon-jp' | 'onepiece';
+
+/** Enlace de un producto sellado con su ficha de TCGplayer (para el precio automático). */
+export interface SealedRef {
+  cat: SealedCatalog;
+  group: number; // expansión
+  product: number;
+  set?: string; // nombre de la expansión
+  image?: string;
+}
+
+/** Producto sellado: ETB, cajas, sobres… Precio automático si está enlazado a TCGplayer, o puesto a mano. */
 export interface SealedItem {
   id: string;
   game: Game;
@@ -90,8 +102,15 @@ export interface SealedItem {
   kind: SealedKind;
   quantity: number;
   purchasePrice?: number; // EUR por unidad
-  marketPrice?: number; // EUR por unidad, puesto a mano
-  priceDate?: string; // ISO, cuándo actualizaste el valor
+  marketPrice?: number; // EUR por unidad (automático o a mano)
+  priceDate?: string; // ISO, cuándo se actualizó el valor
+  /** De dónde sale el valor: a mano o mercado de EE. UU. (TCGplayer) pasado a euros. */
+  priceSource?: 'manual' | 'tcgplayer';
+  usd?: number; // último precio en dólares (TCGplayer)
+  tcg?: SealedRef;
+  /** Lo quieres comprar (no cuenta en el valor): aviso si baja de target. */
+  wanted?: boolean;
+  target?: number; // EUR por unidad
   notes?: string;
   addedAt: string;
 }

@@ -1,5 +1,5 @@
-import { router, useLocalSearchParams } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect, useLocalSearchParams } from 'expo-router';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Image, Pressable, ScrollView, Text, View } from 'react-native';
 import { CameraViewfinder, CARD_RATIO, liveCameraSupported } from '@/components/CameraViewfinder';
 import { innerCard, keepScanPhoto } from '@/lib/photoHandoff';
@@ -10,6 +10,7 @@ import { aiStatus, pickProvider, type AiProvider } from '@/lib/ai';
 import { findCandidates, parseNumbers, type ScanCandidate } from '@/lib/scan';
 import { isCancelled, scanPhoto, type ScanGame, type ScanOutcome } from '@/lib/scanFlow';
 import { learnArt, loadArtIndex, refreshArtIndex } from '@/lib/artIndex';
+import { addToLot, type FairSide } from '@/lib/fair';
 import { useStore } from '@/lib/store';
 import { fillMissingImages, getCard, languageLabel, LANGUAGES } from '@/lib/tcgdex';
 import { FINISHES, type Finish } from '@/lib/types';
@@ -32,8 +33,10 @@ interface SerialEntry {
 
 export default function ScanScreen() {
   const { settings, addToCollection, collection } = useStore();
-  const { modo } = useLocalSearchParams<{ modo?: string }>();
+  const { modo, lado } = useLocalSearchParams<{ modo?: string; lado?: string }>();
   const gradeMode = modo === 'gradear';
+  /** Modo feria: las cartas van al lote, no a la colección. */
+  const fairSide: FairSide | null = modo === 'feria' ? (lado === 'yo' ? 'yo' : 'ellos') : null;
   // Última foto completa (con margen alrededor de la carta) para pasarla al pregradeo.
   const lastPhoto = useRef<HTMLCanvasElement | null>(null);
   const [game, setGame] = useState<ScanGame>(settings.game ?? 'pokemon');
@@ -51,7 +54,7 @@ export default function ScanScreen() {
   const [showLangs, setShowLangs] = useState(false);
   const [added, setAdded] = useState<Record<string, number>>({});
   const [ai, setAi] = useState<AiProvider | null>(null);
-  const [serial, setSerial] = useState(false);
+  const [serial, setSerial] = useState(modo === 'feria');
   const [entries, setEntries] = useState<SerialEntry[]>([]);
   const serialQueue = useRef<Promise<void>>(Promise.resolve());
   const serialKey = useRef(0);
@@ -63,6 +66,16 @@ export default function ScanScreen() {
   /** Carta que espera a que elijas su versión (normal, holo…). */
   const [askFinish, setAskFinish] = useState<{ c: ScanCandidate; options: Finish[] } | null>(null);
 
+  // Al salir de la pantalla (p. ej. otra pestaña), se apaga la cámara.
+  useFocusEffect(
+    useCallback(
+      () => () => {
+        setPhase((p) => (p === 'camera' ? 'idle' : p));
+      },
+      [],
+    ),
+  );
+
   // El índice de ilustraciones (3 MB, solo la primera vez) y las expansiones nuevas.
   useEffect(() => {
     const t = setTimeout(() => {
@@ -72,6 +85,11 @@ export default function ScanScreen() {
     }, 800);
     return () => clearTimeout(t);
   }, []);
+
+  // One Piece: su índice de ilustraciones (medio mega), al elegir ese juego.
+  useEffect(() => {
+    if (game === 'onepiece') loadArtIndex('onepiece').catch(() => {});
+  }, [game]);
 
   // Adelanta la descarga del lector mientras el usuario encuadra la carta.
   useEffect(() => {
@@ -113,7 +131,7 @@ export default function ScanScreen() {
 
   /** Si elegiste otra carta distinta de la que dio por segura, lo recuerda. */
   function learn(c: ScanCandidate, l: string, print = lastPrint.current, sureId = autoSure.current) {
-    if (print && c.id !== sureId && resultGame === 'pokemon') learnArt(print, c.id, l);
+    if (print && c.id !== sureId) learnArt(print, c.id, l);
   }
 
   /** Cambia el idioma de las cartas encontradas (misma carta, otro idioma). */
@@ -210,7 +228,7 @@ export default function ScanScreen() {
   }
 
   function chooseSerial(entry: SerialEntry, c: ScanCandidate) {
-    if (entry.print && entry.game === 'pokemon') learnArt(entry.print, c.id, entry.lang);
+    if (entry.print) learnArt(entry.print, c.id, entry.lang);
     addCard(c, entry.game, entry.lang);
     setEntries((list) =>
       list.map((e) => (e.key === entry.key ? { ...e, state: 'added', candidates: [c], label: `${c.name} · ${c.localId}` } : e)),
@@ -325,6 +343,11 @@ export default function ScanScreen() {
   }
 
   function addCard(c: ScanCandidate, g: ScanGame, l: string, finish: Finish = 'normal') {
+    if (fairSide) {
+      addToLot(fairSide, { game: g, cardId: c.id, lang: l, name: c.name, setName: c.setName, localId: c.localId, image: c.image, finish });
+      setAdded((a) => ({ ...a, [c.id]: (a[c.id] ?? 0) + 1 }));
+      return;
+    }
     addToCollection({
       game: g,
       cardId: c.id,
@@ -366,13 +389,23 @@ export default function ScanScreen() {
         <Chip label="One Piece" active={op} onPress={() => setGame('onepiece')} />
       </ChipRow>
       <Card>
-        <Text style={styles.rowTitle}>{gradeMode ? 'Paso 1 · Escanea la carta' : serial ? 'Escaneo en serie' : 'Escanea una carta'}</Text>
+        <Text style={styles.rowTitle}>
+          {fairSide
+            ? `Modo feria · ${fairSide === 'yo' ? 'lo que das' : 'cartas del lote'}`
+            : gradeMode
+              ? 'Paso 1 · Escanea la carta'
+              : serial
+                ? 'Escaneo en serie'
+                : 'Escanea una carta'}
+        </Text>
         <Muted style={{ marginTop: 6 }}>
-          {serial
-            ? 'Encuadra una carta, pulsa el botón y pasa a la siguiente. Las que reconozca seguro se añaden solas a tu colección; las dudosas te las pregunto abajo.'
-            : op
-              ? 'Haz la foto de cerca, con la carta de frente, buena luz y sin reflejos. ArtDeck lee el código de abajo a la derecha (p. ej. OP01-001) y el nombre.'
-              : 'Haz la foto de cerca, con la carta de frente, buena luz y sin reflejos. ArtDeck lee el nombre y el número (p. ej. 025/198).'}{' '}
+          {fairSide
+            ? 'Escanea las cartas una detrás de otra: las seguras se suman solas al lote y las dudosas te las pregunto. Cuando acabes, vuelve atrás para ver el total.'
+            : serial
+              ? 'Encuadra una carta, pulsa el botón y pasa a la siguiente. Las que reconozca seguro se añaden solas a tu colección; las dudosas te las pregunto abajo.'
+              : op
+                ? 'Haz la foto de cerca, con la carta de frente, buena luz y sin reflejos. ArtDeck lee el código de abajo a la derecha (p. ej. OP01-001) y el nombre.'
+                : 'Haz la foto de cerca, con la carta de frente, buena luz y sin reflejos. ArtDeck lee el nombre y el número (p. ej. 025/198).'}{' '}
           {ai && !serial ? 'Si no la lee bien, se la enseña a la IA.' : 'La foto no sale de tu móvil.'}
         </Muted>
         {serial ? (
@@ -476,7 +509,7 @@ export default function ScanScreen() {
                           : 'No la he podido leer'}
                   </Text>
                   {e.state === 'failed' ? <Muted>Vuelve a escanearla más cerca o búscala a mano.</Muted> : null}
-                  {e.state === 'added' ? <Muted>Añadida a tu colección.</Muted> : null}
+                  {e.state === 'added' ? <Muted>{fairSide ? 'Añadida al lote.' : 'Añadida a tu colección.'}</Muted> : null}
                 </View>
               </View>
               {e.state === 'choose' ? (
@@ -524,12 +557,26 @@ export default function ScanScreen() {
                     : '¿Es esta?'}
               </SectionTitle>
             ) : null}
-            <ResultGrid items={matches} lang={resultLang} added={added} onAdd={tapAdd} onGrade={gradeMode ? grade : undefined} />
+            <ResultGrid
+              items={matches}
+              lang={resultLang}
+              added={added}
+              onAdd={tapAdd}
+              onGrade={gradeMode ? grade : undefined}
+              addLabel={fairSide ? '+ Lote' : undefined}
+            />
             {others.length ? <SectionTitle>{matches.length ? 'Otras con ese nombre' : 'Cartas con ese nombre'}</SectionTitle> : null}
             {others.length && !matches.length && number.trim() ? (
               <Muted style={{ marginBottom: spacing.sm }}>Ninguna tiene el número {number}: elige la tuya o corrige el número.</Muted>
             ) : null}
-            <ResultGrid items={others} lang={resultLang} added={added} onAdd={tapAdd} onGrade={gradeMode ? grade : undefined} />
+            <ResultGrid
+              items={others}
+              lang={resultLang}
+              added={added}
+              onAdd={tapAdd}
+              onGrade={gradeMode ? grade : undefined}
+              addLabel={fairSide ? '+ Lote' : undefined}
+            />
             {matches.length === 1 && lastPhoto.current ? (
               <Button
                 label="🛡️ ¿Es auténtica? Compárala con la oficial"
@@ -611,7 +658,9 @@ function ResultGrid({
   added,
   onAdd,
   onGrade,
+  addLabel = '+ Colección',
 }: {
+  addLabel?: string;
   items: ScanCandidate[];
   lang: string;
   added: Record<string, number>;
@@ -652,7 +701,7 @@ function ResultGrid({
             }}
           >
             <Text style={{ color: added[c.id] ? colors.positive : onGrade ? colors.text : '#111', fontWeight: '700', fontSize: 12 }}>
-              {added[c.id] ? `Añadida ×${added[c.id]}` : '+ Colección'}
+              {added[c.id] ? `Añadida ×${added[c.id]}` : addLabel}
             </Text>
           </Pressable>
         </View>

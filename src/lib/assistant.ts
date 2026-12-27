@@ -87,11 +87,19 @@ export async function buildContext(input: ContextInput, question: string): Promi
   }
 
   if (sealed.length) {
-    out.push('\n## Producto sellado (nombre | tipo | cantidad | pagado/u | valor/u)');
-    for (const s of sealed.slice(0, 50))
+    out.push('\n## Producto sellado (nombre | tipo | cantidad | pagado/u | valor/u | fuente del valor)');
+    for (const s of sealed.filter((x) => !x.wanted).slice(0, 50))
       out.push(
-        `- ${s.name} | ${s.kind} | x${s.quantity} | ${s.purchasePrice !== undefined ? eur(s.purchasePrice) : '-'} | ${s.marketPrice !== undefined ? eur(s.marketPrice) : '-'}`,
+        `- ${s.name} | ${s.kind} | x${s.quantity} | ${s.purchasePrice !== undefined ? eur(s.purchasePrice) : '-'} | ${s.marketPrice !== undefined ? eur(s.marketPrice) : '-'} | ${s.priceSource === 'tcgplayer' ? 'mercado EE. UU. (TCGplayer) en €' : 'a mano'}`,
       );
+    const wantedSealed = sealed.filter((x) => x.wanted);
+    if (wantedSealed.length) {
+      out.push('\n## Sellado que quiere comprar (nombre | precio actual/u | su precio objetivo)');
+      for (const s of wantedSealed.slice(0, 30))
+        out.push(
+          `- ${s.name} | ${s.marketPrice !== undefined ? eur(s.marketPrice) : '-'} | ${s.target !== undefined ? eur(s.target) : '-'}`,
+        );
+    }
   }
 
   if (transactions.length) {

@@ -146,7 +146,7 @@ export default function SettingsScreen() {
         optcgapi.com, con precios de mercado de TCGplayer pasados a euros. El precio por estado es una estimación de ArtDeck a partir de la
         tendencia. El lector del escáner es Tesseract.js y funciona dentro de tu móvil.
       </Muted>
-      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 1.3</Muted>
+      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 1.4</Muted>
     </ScrollView>
   );
 }

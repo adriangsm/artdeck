@@ -27,6 +27,12 @@ export interface Settings {
   cloudCode?: string;
   /** Última copia en la nube (ISO). */
   cloudLast?: string;
+  /** Lanzamientos de los que quieres aviso el día que salen. */
+  releaseAlerts?: { name: string; date: string }[];
+  /** Objetivos: completar una expansión con un presupuesto. */
+  goals?: { lang: string; setId: string; setName: string; budget: number }[];
+  /** Escaparate publicado (enlace para compartir). */
+  showcase?: { id: string; token: string; published: string };
 }
 
 export interface UserData {

@@ -36,7 +36,7 @@ export default function HomeScreen() {
   const series = useMemo(() => valueSeries(report.positions, history, range), [report.positions, history, range]);
   const ch7 = seriesChange(series, 7);
   const chRange = seriesChange(series, range);
-  const sealedValue = (sealed ?? []).reduce((s, x) => s + (x.marketPrice ?? x.purchasePrice ?? 0) * x.quantity, 0);
+  const sealedValue = (sealed ?? []).filter((x) => !x.wanted).reduce((s, x) => s + (x.marketPrice ?? x.purchasePrice ?? 0) * x.quantity, 0);
   const [sets, setSets] = useState<SetBrief[]>([]);
   const lang = settings.catalogLang;
   useEffect(() => {
@@ -111,16 +111,16 @@ export default function HomeScreen() {
       </View>
 
       <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
-        <Quick icon="📷" label="Escanear" onPress={() => router.push('/escanear')} />
-        <Quick icon="🔍" label="Pregradear" onPress={() => router.push({ pathname: '/escanear', params: { modo: 'gradear' } })} />
         <Quick icon="❤️" label={`Deseos${wishlist.length ? ` (${wishlist.length})` : ''}`} onPress={() => router.push('/deseos')} />
         <Quick icon="📦" label="Sellado" onPress={() => router.push('/sellado')} />
+        <Quick icon="💶" label="Ganancias" onPress={() => router.push('/ganancias')} />
+        <Quick icon="📊" label="Tu semana" onPress={() => router.push('/informe')} />
       </View>
       <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
-        <Quick icon="🤖" label="Asistente" onPress={() => router.push('/asistente')} />
-        <Quick icon="💶" label="Ganancias" onPress={() => router.push('/ganancias')} />
-        <Quick icon="🏷️" label="¿Oferta?" onPress={() => router.push('/oferta')} />
-        <Quick icon="📊" label="Tu semana" onPress={() => router.push('/informe')} />
+        <Quick icon="🎪" label="Feria" onPress={() => router.push('/feria')} />
+        <Quick icon="🗓️" label="Salidas" onPress={() => router.push('/lanzamientos')} />
+        <Quick icon="🎯" label="Objetivos" onPress={() => router.push('/objetivos')} />
+        <Quick icon="🪟" label="Escaparate" onPress={() => router.push('/escaparate')} />
       </View>
 
       {jewels.length ? (

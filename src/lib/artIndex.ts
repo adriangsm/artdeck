@@ -58,7 +58,8 @@ interface LoadedIndex {
   known: Set<string>;
 }
 
-let loading: Promise<LoadedIndex> | null = null;
+export type ArtGame = 'pokemon' | 'onepiece';
+const loading: Partial<Record<ArtGame, Promise<LoadedIndex>>> = {};
 
 function baseUrl(): string {
   const manifest = document.querySelector<HTMLLinkElement>('link[rel="manifest"]')?.href;
@@ -66,17 +67,18 @@ function baseUrl(): string {
   return new URL('/art/', location.origin).href;
 }
 
-/** Descarga (o lee de la caché) el índice de ilustraciones. */
-export function loadArtIndex(): Promise<LoadedIndex> {
-  if (!loading) {
-    loading = (async () => {
+/** Descarga (o lee de la caché) el índice de ilustraciones (Pokémon o One Piece). */
+export function loadArtIndex(game: ArtGame = 'pokemon'): Promise<LoadedIndex> {
+  if (!loading[game]) {
+    const prefix = game === 'onepiece' ? 'op-' : '';
+    const p = (async () => {
       const base = baseUrl();
       const [meta, bin] = await Promise.all([
-        fetch(base + 'ids-v1.json').then((r) => {
+        fetch(base + prefix + 'ids-v1.json').then((r) => {
           if (!r.ok) throw new Error('índice no disponible');
           return r.json() as Promise<{ date: string; ids: string[] }>;
         }),
-        fetch(base + 'index-v1.bin').then((r) => {
+        fetch(base + prefix + 'index-v1.bin').then((r) => {
           if (!r.ok) throw new Error('índice no disponible');
           return r.arrayBuffer();
         }),
@@ -85,11 +87,12 @@ export function loadArtIndex(): Promise<LoadedIndex> {
       if (data.length !== meta.ids.length * PRINT_BYTES) throw new Error('índice dañado');
       return { data, ids: meta.ids, date: meta.date, known: new Set(meta.ids) };
     })();
-    loading.catch(() => {
-      loading = null;
+    loading[game] = p;
+    p.catch(() => {
+      delete loading[game];
     });
   }
-  return loading;
+  return loading[game]!;
 }
 
 // ---------------------------------------------------------------------------
@@ -249,6 +252,7 @@ export function pixelsOf(photo: HTMLCanvasElement, max = 1100): Pixels {
 }
 
 const parseId = (raw: string): { id: string; lang: string } => {
+  if (raw.startsWith('op:')) return { lang: 'en', id: raw };
   const m = /^(ja|zh-tw)\/(.+)$/.exec(raw);
   return m ? { lang: m[1], id: m[2] } : { lang: 'en', id: raw };
 };
@@ -258,10 +262,11 @@ const parseId = (raw: string): { id: string; lang: string } => {
  * carta (visor con marco). `lang` = idioma elegido en el escáner: con japonés
  * o chino se prefieren esas versiones si la ilustración es la misma.
  */
-export async function matchArt(photo: HTMLCanvasElement, framed: boolean, lang: string): Promise<ArtMatch> {
-  const index = await loadArtIndex();
-  const extra = extraEntries();
-  const learned = readJson<Learned[]>(LEARN_KEY, []);
+export async function matchArt(photo: HTMLCanvasElement, framed: boolean, lang: string, game: ArtGame = 'pokemon'): Promise<ArtMatch> {
+  const index = await loadArtIndex(game);
+  const op = game === 'onepiece';
+  const extra = op ? { data: new Uint8Array(0), ids: [] as string[] } : extraEntries();
+  const learned = readJson<Learned[]>(LEARN_KEY, []).filter((l) => l.id.startsWith('op:') === op);
   const px = pixelsOf(photo);
   const whole: Quad = [
     { x: 0, y: 0 },

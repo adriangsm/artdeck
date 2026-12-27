@@ -6,10 +6,11 @@ import { isOnePiece } from '@/lib/onepiece';
 import { disablePush, enablePush, pushState, syncPush, testPush, type PushState, type WatchItem } from '@/lib/pwa';
 import { useStore } from '@/lib/store';
 import { colors, spacing } from '@/lib/theme';
-import type { CollectionItem, WishlistItem } from '@/lib/types';
+import { sealedWatchId } from '@/lib/sealedPrices';
+import type { CollectionItem, SealedItem, WishlistItem } from '@/lib/types';
 
 /** Cartas que vigila el servidor: las de tu colección y los deseos con precio objetivo (Pokémon y One Piece). */
-export function buildWatch(collection: CollectionItem[], wishlist: WishlistItem[]): WatchItem[] {
+export function buildWatch(collection: CollectionItem[], wishlist: WishlistItem[], sealed: SealedItem[] = []): WatchItem[] {
   const out = new Map<string, WatchItem>();
   for (const c of collection) {
     if (c.graded) continue;
@@ -31,6 +32,15 @@ export function buildWatch(collection: CollectionItem[], wishlist: WishlistItem[
       target: w.maxPrice,
     });
   }
+  // Sellado enlazado a TCGplayer: lo que tienes (subidas/bajadas) y lo que quieres (aviso si baja de tu precio).
+  for (const s of sealed) {
+    if (!s.tcg) continue;
+    const cardId = sealedWatchId(s.tcg);
+    if (s.wanted) {
+      if (s.target !== undefined)
+        out.set(`deseo:${cardId}`, { lang: 'en', cardId, holo: false, name: s.name.slice(0, 60), kind: 'deseo', target: s.target });
+    } else out.set(`en:${cardId}:false`, { lang: 'en', cardId, holo: false, name: s.name.slice(0, 60), kind: 'coleccion' });
+  }
   return [...out.values()];
 }
 
@@ -38,32 +48,33 @@ const SIG_KEY = 'artdeck:push:sig';
 
 /** Mantiene al día en el servidor la lista de cartas vigiladas (si los avisos están activos). */
 export function usePushSync() {
-  const { ready, collection, wishlist, settings } = useStore();
-  const watch = useMemo(() => buildWatch(collection, wishlist), [collection, wishlist]);
+  const { ready, collection, wishlist, sealed, settings } = useStore();
+  const watch = useMemo(() => buildWatch(collection, wishlist, sealed), [collection, wishlist, sealed]);
   const threshold = settings.alertThreshold ?? DEFAULT_THRESHOLD;
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => {
     if (!ready || !settings.priceServer || typeof localStorage === 'undefined') return;
-    const sig = JSON.stringify([threshold, watch]);
+    const releases = (settings.releaseAlerts ?? []).filter((r) => r.date >= new Date().toISOString().slice(0, 10));
+    const sig = JSON.stringify([threshold, watch, releases]);
     if (localStorage.getItem(SIG_KEY) === sig) return;
     if (timer.current) clearTimeout(timer.current);
     timer.current = setTimeout(() => {
-      syncPush(watch, threshold)
+      syncPush(watch, threshold, releases)
         .then((done) => done && localStorage.setItem(SIG_KEY, sig))
         .catch(() => undefined);
     }, 4000);
     return () => {
       if (timer.current) clearTimeout(timer.current);
     };
-  }, [ready, watch, threshold, settings.priceServer]);
+  }, [ready, watch, threshold, settings.priceServer, settings.releaseAlerts]);
 }
 
 export function PushSettings() {
-  const { collection, wishlist, settings } = useStore();
+  const { collection, wishlist, sealed, settings } = useStore();
   const [state, setState] = useState<PushState | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
-  const watch = useMemo(() => buildWatch(collection, wishlist), [collection, wishlist]);
+  const watch = useMemo(() => buildWatch(collection, wishlist, sealed), [collection, wishlist, sealed]);
   const threshold = settings.alertThreshold ?? DEFAULT_THRESHOLD;
 
   useEffect(() => {
