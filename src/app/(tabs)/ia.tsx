@@ -23,7 +23,7 @@ export default function AiHub() {
   }, [settings.priceServer, settings.aiProvider]);
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 48 }}>
+    <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 120 }}>
       <Card>
         <Text style={styles.rowTitle}>{provider ? `✨ IA activada · ${PROVIDER_LABEL[provider]}` : '✨ Inteligencia artificial'}</Text>
         <Muted style={{ marginTop: 4 }}>

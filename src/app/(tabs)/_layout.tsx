@@ -5,6 +5,7 @@ import type { ComponentProps } from 'react';
 import { Pressable, View, type ColorValue } from 'react-native';
 import { AlertsBell } from '@/components/AlertsBell';
 import { BrandTitle } from '@/components/BrandTitle';
+import { FabMenu } from '@/components/FabMenu';
 import { colors } from '@/lib/theme';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
@@ -28,23 +29,17 @@ const back = () => (
 export default function TabsLayout() {
   return (
     <Tabs
+      // En vez de la barra de abajo, un botón redondo en la esquina que despliega todas las secciones.
+      tabBar={(props) => <FabMenu {...props} />}
       screenOptions={{
         headerStyle: { backgroundColor: colors.surface },
         headerTintColor: colors.text,
         headerShadowVisible: false,
-        tabBarStyle: { backgroundColor: colors.surface, borderTopColor: colors.border },
-        tabBarActiveTintColor: colors.accent,
-        tabBarInactiveTintColor: colors.textMuted,
-        // Siete secciones: letra algo más pequeña para que quepan en el iPhone.
-        tabBarLabelStyle: { fontSize: 9.5, fontWeight: '600', letterSpacing: -0.3 },
-        tabBarItemStyle: { paddingHorizontal: 0 },
         sceneStyle: { backgroundColor: colors.bg },
+        // La cabecera, limpia: solo la campana de avisos (Ajustes está en el menú).
         headerRight: () => (
-          <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+          <View style={{ flexDirection: 'row', alignItems: 'center', paddingRight: 8 }}>
             <AlertsBell />
-            <Pressable onPress={() => router.push('/ajustes')} hitSlop={10} style={{ paddingRight: 16 }} accessibilityLabel="Ajustes">
-              <Ionicons name="settings-outline" size={22} color={colors.text} />
-            </Pressable>
           </View>
         ),
       }}
@@ -60,7 +55,7 @@ export default function TabsLayout() {
       <Tabs.Screen name="ia" options={{ title: 'IA', tabBarIcon: icon('sparkles-outline') }} />
       {/* Compras y ventas se abre desde Colección. */}
       <Tabs.Screen name="movimientos" options={{ title: 'Compras y ventas', href: null, headerLeft: back }} />
-      {/* Ajustes se abre desde la rueda de la cabecera, no desde la barra inferior. */}
+      {/* Ajustes se abre desde el menú. */}
       <Tabs.Screen name="ajustes" options={{ title: 'Ajustes', href: null, headerLeft: back }} />
     </Tabs>
   );

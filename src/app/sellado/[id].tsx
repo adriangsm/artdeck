@@ -12,12 +12,11 @@ import {
   getSealedProducts,
   listSealedGroups,
   loadSealedHistory,
+  catalogInfo,
   loosePack,
   openOrKeep,
-  refUsd,
+  refEur,
   sealedWatchId,
-  SEALED_SOURCE_NOTE,
-  toEur,
   type OpenOrKeep,
 } from '@/lib/sealedPrices';
 import { useStore } from '@/lib/store';
@@ -53,7 +52,7 @@ export default function SealedDetail() {
             listSealedGroups(item.tcg.cat),
           ]);
           const pack = loosePack(products);
-          loose = pack ? toEur(refUsd(pack.usd), rate) : undefined;
+          loose = pack ? refEur(pack, rate) : undefined;
           released = groups.find((g) => g.id === item.tcg!.group)?.fecha;
         } catch {
           /* sin datos del catálogo: consejo con lo que haya */
@@ -144,8 +143,8 @@ export default function SealedDetail() {
           </Text>
         ) : null}
         <Muted style={{ fontSize: 11, marginTop: spacing.sm }}>
-          {item.priceSource === 'tcgplayer'
-            ? `${SEALED_SOURCE_NOTE}${item.priceDate ? ` Actualizado el ${item.priceDate.slice(0, 10).split('-').reverse().join('/')}.` : ''}`
+          {(item.priceSource === 'tcgplayer' || item.priceSource === 'cardmarket') && item.tcg
+            ? `${catalogInfo(item.tcg.cat).note}${item.priceDate ? ` Actualizado el ${item.priceDate.slice(0, 10).split('-').reverse().join('/')}.` : ''}`
             : item.marketPrice !== undefined
               ? `Valor puesto a mano${item.priceDate ? ` el ${item.priceDate.slice(0, 10).split('-').reverse().join('/')}` : ''}.`
               : 'Sin valor actual: búscalo en «Buscar sellado con precio» para tenerlo automático, o pon el valor a mano.'}
@@ -186,7 +185,9 @@ export default function SealedDetail() {
           <Button label="Editar" variant="secondary" onPress={() => setEditing(true)} />
           {item.wanted ? (
             <Button label="📦 Ya lo tengo" onPress={() => updateSealed(item.id, { wanted: undefined, target: undefined })} />
-          ) : null}
+          ) : (
+            <Button label="🎁 Lo he abierto" onPress={() => router.push({ pathname: '/aperturas', params: { desde: item.id } })} />
+          )}
           <Button label="Quitar" variant="danger" onPress={remove} />
         </View>
       )}

@@ -42,7 +42,7 @@ export default function MarketScreen() {
   const empty = collection.length === 0 && wishlist.length === 0 && transactions.length === 0;
 
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 48 }}>
+    <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 120 }}>
       {empty ? (
         <Card>
           <Text style={styles.rowTitle}>Tu analista de mercado</Text>

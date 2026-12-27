@@ -9,7 +9,10 @@ import { analyze, type Position } from '@/lib/analyst';
 import { seriesChange, valueSeries } from '@/lib/portfolio';
 import { eur } from '@/lib/pricing';
 import { ownedBySet } from '@/lib/setProgress';
+import { homeLayout, SHORTCUTS } from '@/lib/home';
+import { openingBalance, pulledValue } from '@/lib/openings';
 import { useStore } from '@/lib/store';
+import { fmtDate, submissionProgress } from '@/lib/submissions';
 import { listSets, type SetBrief } from '@/lib/tcgdex';
 import { colors, radius, spacing } from '@/lib/theme';
 import { useCardDetails } from '@/lib/useCardDetails';
@@ -24,7 +27,8 @@ const RANGES = [
 const pct = (n: number | undefined) => (n === undefined ? null : `${n >= 0 ? '▲' : '▼'} ${Math.abs(n).toFixed(1).replace('.', ',')} %`);
 
 export default function HomeScreen() {
-  const { collection, wishlist, transactions, sealed, settings } = useStore();
+  const { collection, wishlist, transactions, sealed, settings, openings = [], submissions = [] } = useStore();
+  const layout = homeLayout(settings);
   const { history } = useAlerts();
   const refs = useMemo(() => [...collection, ...wishlist], [collection, wishlist]);
   const { details, loading } = useCardDetails(refs);
@@ -56,8 +60,135 @@ export default function HomeScreen() {
     .sort((a, b) => (b.unit ?? 0) - (a.unit ?? 0))
     .slice(0, 8);
 
+  const activeSubs = submissions.filter((x) => x.status !== 'devuelto');
+  const lastOpening = openings[0];
+  const blocks: Record<string, () => React.ReactNode> = {
+    joyas: () => (
+      <>
+        {jewels.length ? (
+          <>
+            <SectionTitle>Tus joyas</SectionTitle>
+            <ScrollView
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              style={{ marginHorizontal: -spacing.lg }}
+              contentContainerStyle={{ paddingHorizontal: spacing.lg }}
+            >
+              {jewels.map((p) => (
+                <Jewel key={p.item.id} p={p} />
+              ))}
+            </ScrollView>
+          </>
+        ) : null}
+      </>
+    ),
+    semana: () => (
+      <>
+        {report.gainers.length || report.losers.length ? (
+          <>
+            <SectionTitle>Esta semana</SectionTitle>
+            {[...report.gainers.slice(0, 3), ...report.losers.slice(0, 2)].map((p) => (
+              <Pressable
+                key={p.item.id}
+                style={[styles.row, { paddingHorizontal: 0 }]}
+                onPress={() => router.push(`/card/${p.item.lang}/${p.item.cardId}`)}
+              >
+                <CardThumb image={p.item.image} width={36} name={p.item.name} number={p.item.localId} />
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>
+                    {p.item.name}
+                  </Text>
+                  <Text numberOfLines={1} style={styles.muted}>
+                    {p.item.setName}
+                  </Text>
+                </View>
+                <Text style={{ color: (p.m.change7 ?? 0) >= 0 ? colors.positive : colors.negative, fontWeight: '700' }}>
+                  {pct(p.m.change7 ?? p.m.change30)}
+                </Text>
+              </Pressable>
+            ))}
+            <Text onPress={() => router.push('/mercado')} style={{ color: colors.accent, fontWeight: '600', marginTop: spacing.sm }}>
+              Ver el análisis completo →
+            </Text>
+          </>
+        ) : null}
+      </>
+    ),
+    expansiones: () => (
+      <>
+        {progress.length ? (
+          <>
+            <SectionTitle>Tus expansiones</SectionTitle>
+            {progress.map(({ set: st, have, pct: p }) => (
+              <Pressable key={st.id} onPress={() => router.push(`/set/${lang}/${st.id}`)} style={{ paddingVertical: spacing.sm }}>
+                <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>
+                    {st.name}
+                  </Text>
+                  <Text style={{ color: p >= 100 ? colors.positive : colors.accent, fontWeight: '700' }}>
+                    {have}/{st.cardCount.total} · {p} %
+                  </Text>
+                </View>
+                <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.surfaceAlt, overflow: 'hidden', marginTop: 4 }}>
+                  <View style={{ width: `${p}%`, height: 5, backgroundColor: p >= 100 ? colors.positive : colors.accent }} />
+                </View>
+              </Pressable>
+            ))}
+          </>
+        ) : null}
+      </>
+    ),
+    pregradeos: () => (
+      <>
+        <SectionTitle>Últimos pregradeos</SectionTitle>
+        <PregradeListShort limit={3} />
+      </>
+    ),
+    gradeos: () =>
+      activeSubs.length ? (
+        <>
+          <SectionTitle>Gradeos en curso</SectionTitle>
+          {activeSubs.slice(0, 3).map((x) => {
+            const pr = submissionProgress(x);
+            return (
+              <Pressable key={x.id} onPress={() => router.push(`/gradeos/${x.id}`)} style={[styles.row, { paddingHorizontal: 0 }]}>
+                <View style={{ flex: 1 }}>
+                  <Text style={styles.rowTitle}>
+                    {x.company} · {x.cards.length} carta(s)
+                  </Text>
+                  <Muted>{pr.eta ? `Vuelta prevista ${fmtDate(pr.eta)}` : `${pr.elapsed} días hábiles fuera`}</Muted>
+                </View>
+                {pr.late ? <Text style={{ color: colors.negative, fontSize: 12 }}>Se retrasa</Text> : null}
+              </Pressable>
+            );
+          })}
+        </>
+      ) : null,
+    aperturas: () => {
+      if (!lastOpening) return null;
+      const bal = openingBalance(lastOpening);
+      return (
+        <>
+          <SectionTitle>Última apertura</SectionTitle>
+          <Pressable onPress={() => router.push(`/aperturas/${lastOpening.id}`)} style={[styles.row, { paddingHorizontal: 0 }]}>
+            <View style={{ flex: 1 }}>
+              <Text style={styles.rowTitle}>{lastOpening.productName}</Text>
+              <Muted>Te salió {eur(pulledValue(lastOpening))}</Muted>
+            </View>
+            {bal !== undefined ? (
+              <Text style={{ color: bal >= 0 ? colors.positive : colors.negative, fontWeight: '700' }}>
+                {bal >= 0 ? '+' : ''}
+                {eur(bal)}
+              </Text>
+            ) : null}
+          </Pressable>
+        </>
+      );
+    },
+  };
+
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 48 }}>
+    <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 120 }}>
       <View
         style={{
           borderRadius: radius.lg,
@@ -110,88 +241,33 @@ export default function HomeScreen() {
         )}
       </View>
 
-      <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.md }}>
-        <Quick icon="❤️" label={`Deseos${wishlist.length ? ` (${wishlist.length})` : ''}`} onPress={() => router.push('/deseos')} />
-        <Quick icon="📦" label="Sellado" onPress={() => router.push('/sellado')} />
-        <Quick icon="💶" label="Ganancias" onPress={() => router.push('/ganancias')} />
-        <Quick icon="📊" label="Tu semana" onPress={() => router.push('/informe')} />
-      </View>
-      <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
-        <Quick icon="🎪" label="Feria" onPress={() => router.push('/feria')} />
-        <Quick icon="🗓️" label="Salidas" onPress={() => router.push('/lanzamientos')} />
-        <Quick icon="🎯" label="Objetivos" onPress={() => router.push('/objetivos')} />
-        <Quick icon="🪟" label="Escaparate" onPress={() => router.push('/escaparate')} />
-      </View>
-
-      {jewels.length ? (
-        <>
-          <SectionTitle>Tus joyas</SectionTitle>
-          <ScrollView
-            horizontal
-            showsHorizontalScrollIndicator={false}
-            style={{ marginHorizontal: -spacing.lg }}
-            contentContainerStyle={{ paddingHorizontal: spacing.lg }}
-          >
-            {jewels.map((p) => (
-              <Jewel key={p.item.id} p={p} />
-            ))}
-          </ScrollView>
-        </>
+      {layout.shortcuts.length ? (
+        <View style={{ flexDirection: 'row', flexWrap: 'wrap', marginTop: spacing.md, marginHorizontal: -spacing.xs }}>
+          {layout.shortcuts.map((id) => {
+            const sc = SHORTCUTS.find((x) => x.id === id)!;
+            const label = id === 'deseos' && wishlist.length ? `${sc.label} (${wishlist.length})` : sc.label;
+            return (
+              <View key={id} style={{ width: '25%', padding: spacing.xs }}>
+                <Quick icon={sc.icon} label={label} onPress={() => router.push(sc.href)} />
+              </View>
+            );
+          })}
+        </View>
       ) : null}
 
-      {report.gainers.length || report.losers.length ? (
-        <>
-          <SectionTitle>Esta semana</SectionTitle>
-          {[...report.gainers.slice(0, 3), ...report.losers.slice(0, 2)].map((p) => (
-            <Pressable
-              key={p.item.id}
-              style={[styles.row, { paddingHorizontal: 0 }]}
-              onPress={() => router.push(`/card/${p.item.lang}/${p.item.cardId}`)}
-            >
-              <CardThumb image={p.item.image} width={36} name={p.item.name} number={p.item.localId} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.rowTitle} numberOfLines={1}>
-                  {p.item.name}
-                </Text>
-                <Text numberOfLines={1} style={styles.muted}>
-                  {p.item.setName}
-                </Text>
-              </View>
-              <Text style={{ color: (p.m.change7 ?? 0) >= 0 ? colors.positive : colors.negative, fontWeight: '700' }}>
-                {pct(p.m.change7 ?? p.m.change30)}
-              </Text>
-            </Pressable>
-          ))}
-          <Text onPress={() => router.push('/mercado')} style={{ color: colors.accent, fontWeight: '600', marginTop: spacing.sm }}>
-            Ver el análisis completo →
-          </Text>
-        </>
-      ) : null}
+      {layout.order
+        .filter((id) => !layout.hidden.has(id))
+        .map((id) => (
+          <View key={id}>{blocks[id]?.() ?? null}</View>
+        ))}
 
-      {progress.length ? (
-        <>
-          <SectionTitle>Tus expansiones</SectionTitle>
-          {progress.map(({ set: st, have, pct: p }) => (
-            <Pressable key={st.id} onPress={() => router.push(`/set/${lang}/${st.id}`)} style={{ paddingVertical: spacing.sm }}>
-              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
-                <Text style={styles.rowTitle} numberOfLines={1}>
-                  {st.name}
-                </Text>
-                <Text style={{ color: p >= 100 ? colors.positive : colors.accent, fontWeight: '700' }}>
-                  {have}/{st.cardCount.total} · {p} %
-                </Text>
-              </View>
-              <View style={{ height: 5, borderRadius: 3, backgroundColor: colors.surfaceAlt, overflow: 'hidden', marginTop: 4 }}>
-                <View style={{ width: `${p}%`, height: 5, backgroundColor: p >= 100 ? colors.positive : colors.accent }} />
-              </View>
-            </Pressable>
-          ))}
-        </>
-      ) : null}
-
-      <SectionTitle>Últimos pregradeos</SectionTitle>
-      <PregradeListShort limit={3} />
-
+      <Pressable
+        onPress={() => router.push('/personalizar')}
+        accessibilityRole="button"
+        style={{ alignSelf: 'center', marginTop: spacing.xl, padding: spacing.sm }}
+      >
+        <Text style={{ color: colors.textMuted, textDecorationLine: 'underline' }}>Personalizar Inicio</Text>
+      </Pressable>
       {!collection.length ? (
         <Card style={{ marginTop: spacing.lg }}>
           <Text style={styles.rowTitle}>Para empezar</Text>

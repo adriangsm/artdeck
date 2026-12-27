@@ -1,12 +1,12 @@
 import { Image } from 'expo-image';
-import { router, Stack } from 'expo-router';
+import { router, Stack, useLocalSearchParams } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { SealedForm } from '@/components/SealedForm';
 import { Button, Card, Chip, ChipRow, Muted, styles } from '@/components/ui';
 import { sealedCsv, shareFile } from '@/lib/exportCsv';
 import { eur, round2 } from '@/lib/pricing';
-import { refreshSealedPrices, SEALED_SOURCE_NOTE } from '@/lib/sealedPrices';
+import { refreshSealedPrices } from '@/lib/sealedPrices';
 import { useStore } from '@/lib/store';
 import { languageLabel } from '@/lib/tcgdex';
 import { colors, radius, spacing } from '@/lib/theme';
@@ -15,7 +15,8 @@ import { SEALED_KINDS, type SealedItem } from '@/lib/types';
 /** Tu producto sellado: lo que tienes (con su valor) y lo que quieres comprar. */
 export default function SealedScreen() {
   const { sealed = [], addSealed, updateSealed, settings } = useStore();
-  const [adding, setAdding] = useState(false);
+  const params = useLocalSearchParams<{ manual?: string }>();
+  const [adding, setAdding] = useState(params.manual === '1');
   const [tab, setTab] = useState<'tengo' | 'quiero'>('tengo');
   const [msg, setMsg] = useState<string | null>(null);
   const [updating, setUpdating] = useState(false);
@@ -26,6 +27,10 @@ export default function SealedScreen() {
   const invested = round2(owned.reduce((n, s) => n + (s.purchasePrice ?? 0) * s.quantity, 0));
   const pl = round2(value - invested);
   const linked = sealed.some((s) => s.tcg);
+
+  useEffect(() => {
+    if (params.manual === '1') setAdding(true);
+  }, [params.manual]);
 
   useEffect(() => {
     if (!settings.priceServer || !linked) return;
@@ -63,7 +68,7 @@ export default function SealedScreen() {
         <Muted style={{ fontSize: 11, marginTop: spacing.sm }}>
           {updating
             ? 'Actualizando precios…'
-            : `Los productos buscados en el catálogo se actualizan solos. ${SEALED_SOURCE_NOTE} Los añadidos a mano usan el valor que pongas (o lo que pagaste).`}
+            : 'Los productos buscados se actualizan solos (Cardmarket en euros o TCGplayer de EE. UU., según elegiste). Los añadidos a mano usan el valor que pongas o lo que pagaste.'}
         </Muted>
       </Card>
 
@@ -88,13 +93,11 @@ export default function SealedScreen() {
       ) : (
         <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
           <View style={{ flex: 1 }}>
-            <Button label="+ Añadir a mano" variant="secondary" onPress={() => setAdding(true)} />
+            <Button label="📷 Código" variant="secondary" onPress={() => router.push('/sellado/codigo')} />
           </View>
-          {sealed.length > 0 ? (
-            <View style={{ flex: 1 }}>
-              <Button label="Exportar a Excel" variant="secondary" onPress={exportCsv} />
-            </View>
-          ) : null}
+          <View style={{ flex: 1 }}>
+            <Button label="+ A mano" variant="secondary" onPress={() => setAdding(true)} />
+          </View>
         </View>
       )}
       {msg ? <Text style={{ color: colors.positive, marginTop: spacing.sm }}>✓ {msg}</Text> : null}
@@ -114,6 +117,11 @@ export default function SealedScreen() {
       {list.map((s) => (
         <SealedRow key={s.id} s={s} />
       ))}
+      {sealed.length > 0 ? (
+        <Pressable onPress={exportCsv} accessibilityRole="button" style={{ marginTop: spacing.xl, alignSelf: 'center', padding: spacing.sm }}>
+          <Text style={{ color: colors.textMuted, textDecorationLine: 'underline' }}>Exportar a Excel</Text>
+        </Pressable>
+      ) : null}
     </ScrollView>
   );
 }
@@ -159,7 +167,7 @@ function SealedRow({ s }: { s: SealedItem }) {
             : s.purchasePrice !== undefined
               ? `Pagado ${eur(s.purchasePrice)}`
               : 'Sin precio de compra'}
-          {s.priceSource === 'tcgplayer' ? ' · precio EE. UU. automático' : s.priceDate ? ` · valor del ${s.priceDate.slice(0, 10)}` : ''}
+          {s.priceSource === 'tcgplayer' ? ' · precio EE. UU. automático' : s.priceSource === 'cardmarket' ? ' · Cardmarket automático' : s.priceDate ? ` · valor del ${s.priceDate.slice(0, 10)}` : ''}
         </Muted>
       </View>
       <View style={{ alignItems: 'flex-end' }}>

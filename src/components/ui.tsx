@@ -162,3 +162,30 @@ export const styles = StyleSheet.create({
   },
   rowTitle: { color: colors.text, fontSize: 15, fontWeight: '600' },
 });
+
+/** Sección plegable: el título y un resumen a la vista; el contenido, a un toque. */
+export function Group({ title, summary, children, initiallyOpen }: { title: string; summary?: string; children: ReactNode; initiallyOpen?: boolean }) {
+  const [open, setOpen] = useState(!!initiallyOpen);
+  return (
+    <View style={{ marginTop: spacing.md, borderRadius: radius.lg, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }}>
+      <Pressable
+        onPress={() => setOpen((o) => !o)}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={title}
+        style={{ flexDirection: 'row', alignItems: 'center', padding: spacing.lg, gap: spacing.md }}
+      >
+        <View style={{ flex: 1 }}>
+          <Text style={{ color: colors.text, fontWeight: '700', fontSize: 16 }}>{title}</Text>
+          {summary ? (
+            <Text style={{ color: colors.textMuted, fontSize: 13, marginTop: 2 }} numberOfLines={1}>
+              {summary}
+            </Text>
+          ) : null}
+        </View>
+        <Text style={{ color: colors.textMuted, fontSize: 18 }}>{open ? '⌃' : '⌄'}</Text>
+      </Pressable>
+      {open ? <View style={{ paddingHorizontal: spacing.lg, paddingBottom: spacing.lg }}>{children}</View> : null}
+    </View>
+  );
+}

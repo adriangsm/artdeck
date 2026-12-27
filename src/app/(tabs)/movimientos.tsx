@@ -31,6 +31,7 @@ export default function TransactionsScreen() {
   return (
     <View style={styles.screen}>
       <FlatList
+        contentContainerStyle={{ paddingBottom: 120 }}
         data={list}
         keyExtractor={(t) => t.id}
         ListHeaderComponent={

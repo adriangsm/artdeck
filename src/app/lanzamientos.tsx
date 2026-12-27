@@ -2,7 +2,7 @@ import { router, Stack } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 import { Card, Chip, ChipRow, Muted, SectionTitle, styles } from '@/components/ui';
-import { CATALOGS, listSealedGroups, upcomingGroups, type SealedGroup } from '@/lib/sealedPrices';
+import { TCG_CATALOGS as CATALOGS, listSealedGroups, upcomingGroups, type SealedGroup } from '@/lib/sealedPrices';
 import { useStore } from '@/lib/store';
 import { colors, radius, spacing } from '@/lib/theme';
 import type { SealedCatalog } from '@/lib/types';

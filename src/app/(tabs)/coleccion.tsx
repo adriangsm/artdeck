@@ -220,6 +220,7 @@ export default function CollectionScreen() {
     return (
       <View style={styles.screen}>
         <FlatList
+          contentContainerStyle={{ paddingBottom: 120 }}
           data={pages}
           keyExtractor={(_, i) => `p${i}`}
           ListHeaderComponent={header}
@@ -272,6 +273,7 @@ export default function CollectionScreen() {
   return (
     <View style={styles.screen}>
       <FlatList
+        contentContainerStyle={{ paddingBottom: 120 }}
         data={shown}
         keyExtractor={(c) => c.id}
         ListHeaderComponent={header}

@@ -246,7 +246,7 @@ export default function CatalogScreen() {
             data={shown ?? []}
             keyExtractor={(c) => c.id}
             numColumns={3}
-            contentContainerStyle={{ padding: spacing.md }}
+            contentContainerStyle={{ padding: spacing.md, paddingBottom: 120 }}
             renderItem={({ item }) => (
               <Pressable style={{ flex: 1 / 3, padding: spacing.xs }} onPress={() => router.push(`/card/${lang}/${item.id}`)}>
                 <CardThumb image={item.image} width={105} name={item.name} number={item.localId} />
@@ -266,6 +266,7 @@ export default function CatalogScreen() {
         <Loading />
       ) : (
         <FlatList
+          contentContainerStyle={{ paddingBottom: 120 }}
           key="expansiones"
           data={sortedSets ?? []}
           keyExtractor={(s) => s.id}

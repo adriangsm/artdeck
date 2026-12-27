@@ -251,7 +251,7 @@ function ShowcaseEditor() {
         label="Cómo contactarte (opcional)"
         value={draft.contacto}
         onChangeText={(t) => setDraft({ ...draft, contacto: t })}
-        placeholder="Ej.: escríbeme por Wallapop a «adri_cartas»"
+        placeholder="Ej.: escríbeme por Wallapop a «tu_usuario»"
         maxLength={200}
       />
       <Muted style={{ fontSize: 11, marginTop: -spacing.sm, marginBottom: spacing.md }}>

@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { AppLock } from '@/components/AppLock';
 import { CloudSync } from '@/components/CloudBackup';
 import { PushSync } from '@/components/PushSync';
 import { PwaBanners } from '@/components/PwaBanners';
@@ -42,6 +43,14 @@ export default function RootLayout() {
           <Stack.Screen name="sellado/index" options={{ title: 'Producto sellado' }} />
           <Stack.Screen name="sellado/buscar" options={{ title: 'Buscar sellado' }} />
           <Stack.Screen name="sellado/[id]" options={{ title: 'Tu sellado' }} />
+          <Stack.Screen name="sellado/codigo" options={{ title: 'Código de barras' }} />
+          <Stack.Screen name="buscar" options={{ title: 'Buscar' }} />
+          <Stack.Screen name="aperturas/index" options={{ title: 'Diario de aperturas' }} />
+          <Stack.Screen name="aperturas/[id]" options={{ title: 'Apertura' }} />
+          <Stack.Screen name="gradeos/index" options={{ title: 'Gradeos enviados' }} />
+          <Stack.Screen name="gradeos/[id]" options={{ title: 'Envío a gradear' }} />
+          <Stack.Screen name="informe-seguro" options={{ title: 'Informe para el seguro' }} />
+          <Stack.Screen name="personalizar" options={{ title: 'Personalizar Inicio' }} />
           <Stack.Screen name="pregradeos/index" options={{ title: 'Tus pregradeos' }} />
           <Stack.Screen name="asistente" options={{ title: 'Asistente' }} />
           <Stack.Screen name="ganancias" options={{ title: 'Ganancias reales' }} />
@@ -56,6 +65,7 @@ export default function RootLayout() {
           <Stack.Screen name="pregradeos/[id]" options={{ title: 'Pregradeo' }} />
         </Stack>
         <PwaBanners />
+        <AppLock />
         <PushSync />
         <CloudSync />
       </AlertsProvider>

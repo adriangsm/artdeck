@@ -32,7 +32,7 @@ export function buildWatch(collection: CollectionItem[], wishlist: WishlistItem[
       target: w.maxPrice,
     });
   }
-  // Sellado enlazado a TCGplayer: lo que tienes (subidas/bajadas) y lo que quieres (aviso si baja de tu precio).
+  // Sellado enlazado a TCGplayer o Cardmarket: lo que tienes (subidas/bajadas) y lo que quieres (aviso si baja de tu precio).
   for (const s of sealed) {
     if (!s.tcg) continue;
     const cardId = sealedWatchId(s.tcg);

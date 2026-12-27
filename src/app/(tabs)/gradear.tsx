@@ -3,10 +3,13 @@ import { Pressable, ScrollView, Text, View } from 'react-native';
 import { PregradeListShort } from '@/components/PregradeList';
 import { Card, Muted, SectionTitle, styles } from '@/components/ui';
 import { colors, radius, spacing } from '@/lib/theme';
+import { useStore } from '@/lib/store';
 
 export default function GradeHubScreen() {
+  const { submissions } = useStore();
+  const sent = (submissions ?? []).filter((x) => x.status !== 'devuelto').length;
   return (
-    <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 48 }}>
+    <ScrollView style={styles.screen} contentContainerStyle={{ padding: spacing.lg, paddingBottom: 120 }}>
       <Big
         icon="📷"
         title="Escanear y pregradear"
@@ -19,6 +22,13 @@ export default function GradeHubScreen() {
         title="Pregradear sin escanear"
         text="Si ya sabes qué carta es o solo quieres medir el centrado."
         onPress={() => router.push('/pregradeo')}
+      />
+
+      <Big
+        icon="📦"
+        title="Mis envíos a gradear"
+        text={sent ? `${sent} en curso: mira por dónde va cada uno y cuándo debería volver.` : 'Apunta lo que mandas a PSA, Beckett, CGC… y sigue cada envío hasta que vuelva.'}
+        onPress={() => router.push('/gradeos')}
       />
 
       <SectionTitle>Tus pregradeos</SectionTitle>

@@ -11,6 +11,7 @@ import { findCandidates, parseNumbers, type ScanCandidate } from '@/lib/scan';
 import { isCancelled, scanPhoto, type ScanGame, type ScanOutcome } from '@/lib/scanFlow';
 import { learnArt, loadArtIndex, refreshArtIndex } from '@/lib/artIndex';
 import { addToLot, type FairSide } from '@/lib/fair';
+import { cardValue } from '@/lib/openings';
 import { useStore } from '@/lib/store';
 import { fillMissingImages, getCard, languageLabel, LANGUAGES } from '@/lib/tcgdex';
 import { FINISHES, type Finish } from '@/lib/types';
@@ -32,8 +33,10 @@ interface SerialEntry {
 }
 
 export default function ScanScreen() {
-  const { settings, addToCollection, collection } = useStore();
-  const { modo, lado } = useLocalSearchParams<{ modo?: string; lado?: string }>();
+  const { settings, addToCollection, collection, openings = [], addPull } = useStore();
+  const { modo, lado, apertura } = useLocalSearchParams<{ modo?: string; lado?: string; apertura?: string }>();
+  /** Apertura: cada carta va a tu colección y se apunta en esa apertura con su valor. */
+  const opening = modo === 'apertura' ? openings.find((o) => o.id === apertura) : undefined;
   const gradeMode = modo === 'gradear';
   /** Modo feria: las cartas van al lote, no a la colección. */
   const fairSide: FairSide | null = modo === 'feria' ? (lado === 'yo' ? 'yo' : 'ellos') : null;
@@ -54,7 +57,7 @@ export default function ScanScreen() {
   const [showLangs, setShowLangs] = useState(false);
   const [added, setAdded] = useState<Record<string, number>>({});
   const [ai, setAi] = useState<AiProvider | null>(null);
-  const [serial, setSerial] = useState(modo === 'feria');
+  const [serial, setSerial] = useState(modo === 'feria' || modo === 'apertura');
   const [entries, setEntries] = useState<SerialEntry[]>([]);
   const serialQueue = useRef<Promise<void>>(Promise.resolve());
   const serialKey = useRef(0);
@@ -348,7 +351,7 @@ export default function ScanScreen() {
       setAdded((a) => ({ ...a, [c.id]: (a[c.id] ?? 0) + 1 }));
       return;
     }
-    addToCollection({
+    const collectionId = addToCollection({
       game: g,
       cardId: c.id,
       lang: l,
@@ -360,6 +363,21 @@ export default function ScanScreen() {
       finish,
       quantity: 1,
     });
+    if (opening) {
+      const openingId = opening.id;
+      cardValue(l, c.id, finish).then(({ value }) =>
+        addPull(openingId, {
+          name: c.name,
+          cardId: c.id,
+          lang: l,
+          setName: c.setName,
+          localId: c.localId,
+          image: c.image,
+          value,
+          collectionId,
+        }),
+      );
+    }
     setAdded((a) => ({ ...a, [c.id]: (a[c.id] ?? 0) + 1 }));
   }
 
@@ -381,7 +399,7 @@ export default function ScanScreen() {
   return (
     <ScrollView
       style={styles.screen}
-      contentContainerStyle={{ padding: spacing.lg, paddingBottom: 48 }}
+      contentContainerStyle={{ padding: spacing.lg, paddingBottom: 120 }}
       keyboardShouldPersistTaps="handled"
     >
       <ChipRow>
@@ -392,20 +410,24 @@ export default function ScanScreen() {
         <Text style={styles.rowTitle}>
           {fairSide
             ? `Modo feria · ${fairSide === 'yo' ? 'lo que das' : 'cartas del lote'}`
-            : gradeMode
-              ? 'Paso 1 · Escanea la carta'
-              : serial
-                ? 'Escaneo en serie'
-                : 'Escanea una carta'}
+            : opening
+              ? `Apertura · ${opening.productName}`
+              : gradeMode
+                ? 'Paso 1 · Escanea la carta'
+                : serial
+                  ? 'Escaneo en serie'
+                  : 'Escanea una carta'}
         </Text>
         <Muted style={{ marginTop: 6 }}>
           {fairSide
             ? 'Escanea las cartas una detrás de otra: las seguras se suman solas al lote y las dudosas te las pregunto. Cuando acabes, vuelve atrás para ver el total.'
-            : serial
-              ? 'Encuadra una carta, pulsa el botón y pasa a la siguiente. Las que reconozca seguro se añaden solas a tu colección; las dudosas te las pregunto abajo.'
-              : op
-                ? 'Haz la foto de cerca, con la carta de frente, buena luz y sin reflejos. ArtDeck lee el código de abajo a la derecha (p. ej. OP01-001) y el nombre.'
-                : 'Haz la foto de cerca, con la carta de frente, buena luz y sin reflejos. ArtDeck lee el nombre y el número (p. ej. 025/198).'}{' '}
+            : opening
+              ? 'Escanea las cartas buenas que te han salido: se añaden a tu colección y se apuntan en la apertura con su valor. Cuando acabes, vuelve atrás para ver si has ganado.'
+              : serial
+                ? 'Encuadra una carta, pulsa el botón y pasa a la siguiente. Las que reconozca seguro se añaden solas a tu colección; las dudosas te las pregunto abajo.'
+                : op
+                  ? 'Haz la foto de cerca, con la carta de frente, buena luz y sin reflejos. ArtDeck lee el código de abajo a la derecha (p. ej. OP01-001) y el nombre.'
+                  : 'Haz la foto de cerca, con la carta de frente, buena luz y sin reflejos. ArtDeck lee el nombre y el número (p. ej. 025/198).'}{' '}
           {ai && !serial ? 'Si no la lee bien, se la enseña a la IA.' : 'La foto no sale de tu móvil.'}
         </Muted>
         {serial ? (

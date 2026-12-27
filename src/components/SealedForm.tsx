@@ -46,7 +46,7 @@ export function SealedForm({
       quantity: Math.max(1, Math.round(parseAmount(qty) ?? 1)),
       purchasePrice: !wanted && paid.trim() ? parseAmount(paid) : undefined,
       marketPrice: auto ? initial?.marketPrice : manualValue,
-      priceSource: auto ? 'tcgplayer' : manualValue !== undefined ? 'manual' : undefined,
+      priceSource: auto ? (initial?.priceSource ?? 'tcgplayer') : manualValue !== undefined ? 'manual' : undefined,
       priceDate: auto
         ? initial?.priceDate
         : manualValue !== undefined && manualValue !== initial?.marketPrice

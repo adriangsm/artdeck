@@ -34,6 +34,7 @@ export default function WishlistScreen() {
   return (
     <View style={styles.screen}>
       <FlatList
+        contentContainerStyle={{ paddingBottom: 120 }}
         data={rows}
         keyExtractor={(r) => r.w.id}
         ListHeaderComponent={

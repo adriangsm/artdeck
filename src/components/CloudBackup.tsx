@@ -20,12 +20,12 @@ const SIG_KEY = 'artdeck:cloud:sig';
  * cuando cambian (como mucho cada 10 minutos, y 20 s después del último cambio).
  */
 export function CloudSync() {
-  const { collection, wishlist, transactions, sealed, settings, updateSettings, ready } = useStore();
+  const { collection, wishlist, transactions, sealed, openings, submissions, barcodes, settings, updateSettings, ready } = useStore();
   const { history } = useAlerts();
   const last = useRef(0);
   useEffect(() => {
     if (!ready || !settings.cloudCode || !settings.priceServer) return;
-    const data = { collection, wishlist, transactions, sealed, settings: { ...settings, cloudLast: undefined } };
+    const data = { collection, wishlist, transactions, sealed, openings, submissions, barcodes, settings: { ...settings, cloudLast: undefined } };
     const sig = signature(data);
     if (localStorage.getItem(SIG_KEY) === sig) return;
     const wait = Math.max(20_000, last.current + 10 * 60_000 - Date.now());
@@ -39,12 +39,12 @@ export function CloudSync() {
         .catch(() => {});
     }, wait);
     return () => clearTimeout(t);
-  }, [ready, collection, wishlist, transactions, sealed, settings, history, updateSettings]);
+  }, [ready, collection, wishlist, transactions, sealed, openings, submissions, barcodes, settings, history, updateSettings]);
   return null;
 }
 
 export function CloudBackup() {
-  const { collection, wishlist, transactions, sealed, settings, updateSettings, replaceAll } = useStore();
+  const { collection, wishlist, transactions, sealed, openings, submissions, barcodes, settings, updateSettings, replaceAll } = useStore();
   const { history, mergeHistory } = useAlerts();
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
@@ -66,7 +66,7 @@ export function CloudBackup() {
 
   const saveNow = (c: string) =>
     run(async () => {
-      const fecha = await cloudSave(c, { collection, wishlist, transactions, sealed, settings }, history);
+      const fecha = await cloudSave(c, { collection, wishlist, transactions, sealed, openings, submissions, barcodes, settings }, history);
       updateSettings({ cloudCode: c, cloudLast: fecha });
       return 'Copia guardada en tu nube.';
     });
