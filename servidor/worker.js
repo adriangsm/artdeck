@@ -21,6 +21,9 @@
  *  - Binding KV «ALERTAS» (Settings → Bindings → KV namespace) y un Cron Trigger cada hora (0 * * * *).
  *    Pokémon y One Piece; los lunes, aviso del informe semanal.
  *
+ * Productos sellados (sobres, cajas, ETB…) de Pokémon y One Piece: precios diarios de TCGplayer
+ * (mercado de EE. UU., en dólares) a través de tcgcsv.com, gratis y sin clave. Caché de 12 h.
+ *
  * Copia en la nube (opcional): usa el mismo KV «ALERTAS» (o uno llamado COPIAS). Los datos llegan
  * cifrados desde el móvil con un código que solo tiene el usuario: el servidor no puede leerlos.
  */
@@ -33,6 +36,115 @@ const ECB_URL = 'https://www.ecb.europa.eu/stats/eurofxref/eurofxref-daily.xml';
 // One Piece (optcgapi.com, gratuito): solo estas rutas de lectura.
 const OP_PATH =
   /^\/onepiece\/(allSets|allDecks|allSetCards|allSTCards|allPromoCards|sets\/[A-Z]{2,4}-\d{2,3}|decks\/ST-\d{2,3}|sets\/card\/[A-Z0-9-]{3,20}|decks\/card\/[A-Z0-9-]{3,20})$/;
+
+// --- Productos sellados (tcgcsv.com, datos diarios de TCGplayer) ------------------
+
+const TCG_BASE = 'https://tcgcsv.com/tcgplayer';
+// tcgcsv pide un User-Agent propio; no incluye ningún dato del usuario.
+const TCG_UA = 'ArtDeck/1.4 (app personal de coleccion de cartas)';
+const TCG_GAMES = { pokemon: 3, onepiece: 68, 'pokemon-jp': 85 };
+const TCG_TTL = 12 * 3600;
+
+async function tcgFetch(path) {
+  const res = await fetchWithRetry(`${TCG_BASE}/${path}`, { headers: { Accept: 'application/json', 'User-Agent': TCG_UA } }, 2);
+  if (!res.ok) throw new Error(`tcgcsv ${res.status}`);
+  const data = await res.json();
+  return Array.isArray(data && data.results) ? data.results : [];
+}
+
+const num = (v) => (typeof v === 'number' && v > 0 && v < 1e7 ? Math.round(v * 100) / 100 : undefined);
+
+/** Un producto es sellado si no tiene número ni rareza (las cartas sueltas sí los tienen). */
+function isSealed(p) {
+  const ext = Array.isArray(p.extendedData) ? p.extendedData : [];
+  return !ext.some((e) => e && (e.name === 'Number' || e.name === 'Rarity'));
+}
+
+function sealedList(products, prices) {
+  const byId = new Map();
+  for (const r of prices) {
+    if (!r || typeof r.productId !== 'number') continue;
+    // Si hay varias versiones de precio, nos quedamos con la «Normal».
+    if (!byId.has(r.productId) || r.subTypeName === 'Normal') byId.set(r.productId, r);
+  }
+  const out = [];
+  for (const p of products) {
+    if (!p || typeof p.productId !== 'number' || !isSealed(p)) continue;
+    const r = byId.get(p.productId) || {};
+    out.push({
+      id: p.productId,
+      nombre: String(p.name || '').slice(0, 140),
+      imagen: typeof p.imageUrl === 'string' && /^https:\/\/tcgplayer-cdn\.tcgplayer\.com\//.test(p.imageUrl) ? p.imageUrl : undefined,
+      usd: { mercado: num(r.marketPrice), bajo: num(r.lowPrice), medio: num(r.midPrice) },
+    });
+  }
+  return out;
+}
+
+/** GET /sellado/grupos?juego=… y GET /sellado/productos?juego=…&grupo=… */
+async function handleSealed(url, ctx, headers) {
+  const params = [...url.searchParams.keys()];
+  const juego = url.searchParams.get('juego') || '';
+  const grupo = url.searchParams.get('grupo') || '';
+  const cat = TCG_GAMES[juego];
+  const isGroups = url.pathname === '/sellado/grupos';
+  const isProducts = url.pathname === '/sellado/productos';
+  if (!isGroups && !isProducts) return json({ error: 'Ruta no encontrada' }, 404, headers);
+  const allowedParams = isGroups ? ['juego'] : ['juego', 'grupo'];
+  if (!cat || params.some((k) => !allowedParams.includes(k)) || (isProducts && !/^\d{1,7}$/.test(grupo)))
+    return json({ error: 'Parámetros no válidos' }, 400, headers);
+
+  const cache = caches.default;
+  const cacheKey = new Request(`https://cache.artdeck${url.pathname}?juego=${juego}${isProducts ? `&grupo=${grupo}` : ''}`);
+  const hit = await cache.match(cacheKey);
+  if (hit)
+    return new Response(await hit.text(), { headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Cache': 'HIT', ...headers } });
+
+  let body;
+  try {
+    if (isGroups) {
+      const groups = await tcgFetch(`${cat}/groups`);
+      const now = Date.now();
+      // Algunas expansiones antiguas traen como fecha la del día de la descarga: esa fecha no vale.
+      const realDate = (g) => {
+        const pub = Date.parse(g.publishedOn);
+        const mod = Date.parse(g.modifiedOn);
+        if (!(pub > 0)) return undefined;
+        if (Math.abs(now - pub) < 3 * 86400000 && mod > 0 && pub - mod > 30 * 86400000) return undefined;
+        return String(g.publishedOn).slice(0, 10);
+      };
+      const grupos = groups
+        .filter((g) => g && typeof g.groupId === 'number')
+        .map((g) => ({
+          id: g.groupId,
+          nombre: String(g.name || '').slice(0, 100),
+          abrev: typeof g.abbreviation === 'string' ? g.abbreviation.slice(0, 20) : undefined,
+          fecha: typeof g.publishedOn === 'string' ? realDate(g) : undefined,
+        }))
+        .sort((a, b) => (b.fecha || '0').localeCompare(a.fecha || '0'));
+      body = JSON.stringify({ juego, grupos, fuente: 'TCGplayer vía tcgcsv.com' });
+    } else {
+      const [products, prices] = await Promise.all([tcgFetch(`${cat}/${grupo}/products`), tcgFetch(`${cat}/${grupo}/prices`)]);
+      body = JSON.stringify({
+        juego,
+        grupo: Number(grupo),
+        productos: sealedList(products, prices),
+        moneda: 'USD',
+        fuente: 'TCGplayer vía tcgcsv.com',
+        fecha: new Date().toISOString().slice(0, 10),
+      });
+    }
+  } catch {
+    return json({ error: 'No se pudieron leer los precios del sellado ahora mismo' }, 502, headers);
+  }
+  ctx.waitUntil(
+    cache.put(
+      cacheKey,
+      new Response(body, { headers: { 'Content-Type': 'application/json', 'Cache-Control': `public, max-age=${TCG_TTL}` } }),
+    ),
+  );
+  return new Response(body, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'X-Cache': 'MISS', ...headers } });
+}
 
 /** Rutas con partes variables. */
 function dynamicRoute(pathname) {
@@ -645,6 +757,99 @@ async function handleCopy(request, env, pathname, headers) {
 }
 
 // ---------------------------------------------------------------------------
+// Escaparate (opcional): una página con las cartas que TÚ eliges para vender o cambiar, para
+// compartir por enlace. Solo guarda lo que la app envía (nunca lo que pagaste) y se puede retirar.
+// Usa el mismo KV que la copia. Caduca a los 90 días si no lo actualizas.
+// ---------------------------------------------------------------------------
+
+const SHOW_IMG =
+  /^https:\/\/(assets\.tcgdex\.net|optcgapi\.com|images\.pokemontcg\.io|images\.scrydex\.com|tcgplayer-cdn\.tcgplayer\.com)\/[A-Za-z0-9._~/%-]{1,200}$/;
+const sstr = (v, max) =>
+  typeof v === 'string'
+    ? v
+        .replace(/[\u0000-\u001f<>]/g, ' ')
+        .trim()
+        .slice(0, max)
+    : undefined;
+
+function cleanShowcase(d) {
+  if (!d || typeof d !== 'object' || !Array.isArray(d.cartas)) return null;
+  const cartas = [];
+  for (const c of d.cartas.slice(0, 200)) {
+    if (!c || typeof c !== 'object') continue;
+    const nombre = sstr(c.nombre, 80);
+    if (!nombre) continue;
+    const precio = typeof c.precio === 'number' && c.precio > 0 && c.precio < 1e6 ? Math.round(c.precio * 100) / 100 : undefined;
+    cartas.push({
+      nombre,
+      set: sstr(c.set, 80),
+      numero: sstr(c.numero, 20),
+      idioma: sstr(c.idioma, 20),
+      estado: sstr(c.estado, 30),
+      imagen: typeof c.imagen === 'string' && SHOW_IMG.test(c.imagen) ? c.imagen : undefined,
+      precio,
+      tipo: c.tipo === 'cambio' ? 'cambio' : c.tipo === 'ambos' ? 'ambos' : 'venta',
+      cantidad: Number.isInteger(c.cantidad) && c.cantidad > 1 && c.cantidad < 1000 ? c.cantidad : undefined,
+    });
+  }
+  if (!cartas.length) return null;
+  return { titulo: sstr(d.titulo, 80) || 'Mis cartas', contacto: sstr(d.contacto, 200), cartas };
+}
+
+const randHex = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+async function handleShowcase(request, env, url, headers) {
+  const kv = env.COPIAS || env.ALERTAS;
+  if (!kv) return json({ error: 'El escaparate necesita el KV «ALERTAS» en tu servidor (paso E de la guía).' }, 501, headers);
+  if (url.pathname === '/escaparate/ver') {
+    if (request.method !== 'GET') return json({ error: 'Método no permitido' }, 405, headers);
+    const id = url.searchParams.get('id') || '';
+    if (!/^[a-f0-9]{24}$/.test(id) || [...url.searchParams.keys()].some((k) => k !== 'id'))
+      return json({ error: 'Enlace no válido' }, 400, headers);
+    const { value, metadata } = await kv.getWithMetadata(`esc:${id}`);
+    if (!value) return json({ error: 'Este escaparate ya no existe.' }, 404, headers);
+    return json({ ...JSON.parse(value), fecha: (metadata && metadata.fecha) || null }, 200, headers);
+  }
+  if (request.method !== 'POST') return json({ error: 'Método no permitido' }, 405, headers);
+  if (!/^application\/json/.test(request.headers.get('content-type') || '')) return json({ error: 'Petición no válida' }, 415, headers);
+  const body = await readJsonBody(request);
+  if (!body || typeof body !== 'object') return json({ error: 'Petición no válida' }, 400, headers);
+  const givenId = typeof body.id === 'string' && /^[a-f0-9]{24}$/.test(body.id) ? body.id : null;
+  const givenToken = typeof body.token === 'string' && /^[a-f0-9]{48}$/.test(body.token) ? body.token : null;
+  if (url.pathname === '/escaparate/retirar') {
+    if (!givenId || !givenToken) return json({ error: 'Petición no válida' }, 400, headers);
+    const old = await kv.getWithMetadata(`esc:${givenId}`, { type: 'stream' });
+    if (old.value) old.value.cancel && old.value.cancel();
+    if (!old.metadata) return json({ ok: true }, 200, headers);
+    if (old.metadata.t !== (await sha256hex(givenToken))) return json({ error: 'Ese escaparate no es tuyo.' }, 403, headers);
+    await kv.delete(`esc:${givenId}`);
+    return json({ ok: true }, 200, headers);
+  }
+  if (url.pathname === '/escaparate/publicar') {
+    const data = cleanShowcase(body.datos);
+    if (!data) return json({ error: 'Elige al menos una carta' }, 400, headers);
+    let id = givenId;
+    let token = givenToken;
+    if (id && token) {
+      const old = await kv.getWithMetadata(`esc:${id}`, { type: 'stream' });
+      if (old.value) old.value.cancel && old.value.cancel();
+      if (old.metadata && old.metadata.t !== (await sha256hex(token))) return json({ error: 'Ese escaparate no es tuyo.' }, 403, headers);
+      if (old.metadata && old.metadata.fecha && Date.now() - Date.parse(old.metadata.fecha) < 15_000)
+        return json({ error: 'Espera unos segundos entre cambios.' }, 429, headers);
+    } else {
+      const list = await kv.list({ prefix: 'esc:', limit: 51 });
+      if (list.keys.length >= 50) return json({ error: 'Demasiados escaparates en este servidor' }, 429, headers);
+      id = randHex(12);
+      token = randHex(24);
+    }
+    const fecha = new Date().toISOString();
+    await kv.put(`esc:${id}`, JSON.stringify(data), { metadata: { t: await sha256hex(token), fecha }, expirationTtl: 90 * 86400 });
+    return json({ ok: true, id, token, fecha, cartas: data.cartas.length }, 200, headers);
+  }
+  return json({ error: 'Ruta no encontrada' }, 404, headers);
+}
+
+// ---------------------------------------------------------------------------
 // Avisos push en el iPhone (opcional). Necesita:
 //  - Un espacio KV enlazado con el nombre ALERTAS (Bindings → KV namespace).
 //  - Un «Cron Trigger» (Settings → Triggers), por ejemplo cada hora: 0 * * * *
@@ -794,6 +999,15 @@ function cleanWatch(list) {
   return out;
 }
 
+/** Lanzamientos de los que el usuario quiere aviso: { nombre, fecha AAAA-MM-DD }. */
+function cleanReleases(list) {
+  if (!Array.isArray(list)) return [];
+  return list
+    .filter((r) => r && typeof r.name === 'string' && typeof r.date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(r.date))
+    .slice(0, 30)
+    .map((r) => ({ name: r.name.slice(0, 100), date: r.date }));
+}
+
 async function handlePush(request, env, pathname, headers) {
   if (!env.ALERTAS) return json({ error: 'Los avisos no están activados en el servidor (falta el KV «ALERTAS»)' }, 501, headers);
   if (pathname === '/push/clave') return json({ clave: vapidPublic(await vapidKeys(env)) }, 200, headers);
@@ -824,8 +1038,9 @@ async function handlePush(request, env, pathname, headers) {
     }
     const threshold = typeof body.umbral === 'number' && body.umbral >= 5 && body.umbral <= 100 ? body.umbral : 15;
     const watch = cleanWatch(body.cartas);
+    const releases = cleanReleases(body.lanzamientos);
     const state = existing && existing.state ? existing.state : {};
-    await env.ALERTAS.put(key, JSON.stringify({ sub, watch, threshold, state, updated: new Date().toISOString() }));
+    await env.ALERTAS.put(key, JSON.stringify({ sub, watch, threshold, releases, state, updated: new Date().toISOString() }));
     return json({ ok: true, cartas: watch.length }, 200, headers);
   }
   return json({ error: 'Ruta no encontrada' }, 404, headers);
@@ -834,7 +1049,7 @@ async function handlePush(request, env, pathname, headers) {
 /** Precio de tendencia de Cardmarket en TCGdex (el mismo que usa la app). */
 async function tcgdexTrend(lang, cardId, holo) {
   const res = await fetch(`https://api.tcgdex.net/v2/${lang}/cards/${encodeURIComponent(cardId)}`, {
-    headers: { Accept: 'application/json', 'User-Agent': 'ArtDeck/1.3' },
+    headers: { Accept: 'application/json', 'User-Agent': 'ArtDeck/1.4' },
   });
   if (!res.ok) return undefined;
   const c = await res.json();
@@ -850,12 +1065,32 @@ async function onePieceTrend(cardId, usdPerEur) {
   const code = imageId.split('_')[0];
   if (!usdPerEur || !/^(OP|ST|EB|PRB)\d{2}-\d{3}$/.test(code)) return undefined;
   const path = code.startsWith('ST') ? `decks/card/${code}` : `sets/card/${code}`;
-  const res = await fetch(`${OPTCG_BASE}/${path}/`, { headers: { Accept: 'application/json', 'User-Agent': 'ArtDeck/1.3' } });
+  const res = await fetch(`${OPTCG_BASE}/${path}/`, { headers: { Accept: 'application/json', 'User-Agent': 'ArtDeck/1.4' } });
   if (!res.ok) return undefined;
   const list = await res.json();
   const c = (Array.isArray(list) ? list : []).find((x) => x && x.card_image_id === imageId);
   const usd = c && Number(c.market_price);
   return usd > 0 ? Math.round((usd / usdPerEur) * 100) / 100 : undefined;
+}
+
+/** Precio de mercado de un producto sellado (TCGplayer, dólares) pasado a euros. Id: sl-<cat>-<grupo>-<producto>. */
+const SEALED_ID = /^sl-(3|68|85)-(\d{1,7})-(\d{1,9})$/;
+async function sealedTrend(cardId, usdPerEur, groupCache) {
+  const m = SEALED_ID.exec(cardId);
+  if (!m || !usdPerEur) return undefined;
+  const gk = `${m[1]}/${m[2]}`;
+  if (!groupCache.has(gk)) {
+    // Un grupo (expansión) por petición: todos sus productos de una vez.
+    groupCache.set(
+      gk,
+      tcgFetch(`${gk}/prices`).catch(() => []),
+    );
+  }
+  const prices = await groupCache.get(gk);
+  const id = Number(m[3]);
+  const r = prices.find((x) => x && x.productId === id && x.subTypeName !== 'Holofoil') || prices.find((x) => x && x.productId === id);
+  const usd = r && (num(r.marketPrice) ?? num(r.lowPrice));
+  return usd ? Math.round((usd / usdPerEur) * 100) / 100 : undefined;
 }
 
 async function ecbUsd() {
@@ -894,10 +1129,15 @@ async function checkAlerts(env) {
   const batch = all.slice(cursor, cursor + CARDS_PER_RUN - subs.length - 1);
   if (batch.length) await env.ALERTAS.put('cursor', String((cursor + batch.length) % all.length));
   const prices = new Map();
-  const usd = batch.some(([, w]) => w.cardId.startsWith('op:')) ? await ecbUsd() : undefined;
+  const usd = batch.some(([, w]) => w.cardId.startsWith('op:') || w.cardId.startsWith('sl-')) ? await ecbUsd() : undefined;
+  const groupCache = new Map();
   for (const [k, w] of batch) {
     try {
-      const p = w.cardId.startsWith('op:') ? await onePieceTrend(w.cardId, usd) : await tcgdexTrend(w.lang, w.cardId, w.holo);
+      const p = w.cardId.startsWith('sl-')
+        ? await sealedTrend(w.cardId, usd, groupCache)
+        : w.cardId.startsWith('op:')
+          ? await onePieceTrend(w.cardId, usd)
+          : await tcgdexTrend(w.lang, w.cardId, w.holo);
       if (p !== undefined) prices.set(k, p);
     } catch {
       /* seguimos con las demás */
@@ -923,6 +1163,15 @@ async function checkAlerts(env) {
     }
     const lines = [];
     let changed = false;
+    // Lanzamientos: el día que salen, a partir de las 7:00 (UTC), un aviso.
+    for (const r of Array.isArray(s.releases) ? s.releases : []) {
+      const k = `lanz:${r.date}:${r.name}`;
+      if (r.date === today && now.getUTCHours() >= 7 && !s.state[k]) {
+        lines.push(`🗓️ Hoy sale ${r.name}`);
+        s.state[k] = today;
+        changed = true;
+      }
+    }
     for (const w of s.watch) {
       const k = `${w.lang}:${w.cardId}:${w.holo ? 'h' : 'n'}`;
       const price = prices.get(k);
@@ -954,7 +1203,11 @@ async function checkAlerts(env) {
     }
     if (lines.length) {
       const status = await sendPush(env, s.sub, {
-        title: lines.length === 1 ? 'ArtDeck · aviso de precio' : `ArtDeck · ${lines.length} avisos de precio`,
+        title: lines.every((l) => l.startsWith('🗓️'))
+          ? 'ArtDeck · lanzamiento'
+          : lines.length === 1
+            ? 'ArtDeck · aviso de precio'
+            : `ArtDeck · ${lines.length} avisos`,
         body: lines.slice(0, 4).join('\n') + (lines.length > 4 ? `\n…y ${lines.length - 4} más` : ''),
         url: '/artdeck/alertas',
       }).catch(() => 0);
@@ -964,11 +1217,10 @@ async function checkAlerts(env) {
         continue;
       }
     }
-    if (changed)
-      await env.ALERTAS.put(
-        s.key,
-        JSON.stringify({ sub: s.sub, watch: s.watch, threshold: s.threshold, state: s.state, updated: s.updated }),
-      );
+    if (changed) {
+      const { key, ...rest } = s;
+      await env.ALERTAS.put(key, JSON.stringify(rest));
+    }
   }
 }
 
@@ -993,6 +1245,8 @@ export default {
           ia: { cloudflare: !!env.AI, claude: !!env.ANTHROPIC_API_KEY },
           avisos: !!env.ALERTAS,
           copia: !!(env.COPIAS || env.ALERTAS),
+          sellado: true,
+          escaparate: !!(env.COPIAS || env.ALERTAS),
         },
         200,
         headers,
@@ -1002,7 +1256,8 @@ export default {
     const isAi = url.pathname.startsWith('/ia/');
     const isPush = url.pathname.startsWith('/push/');
     const isCopy = url.pathname.startsWith('/copia/');
-    if (request.method !== 'GET' && !((isAi || isPush || isCopy) && request.method === 'POST'))
+    const isShow = url.pathname.startsWith('/escaparate/');
+    if (request.method !== 'GET' && !((isAi || isPush || isCopy || isShow) && request.method === 'POST'))
       return json({ error: 'Método no permitido' }, 405, headers);
     if (!allowed || origin !== allowed) return json({ error: 'Origen no permitido' }, 403, headers);
     if (isPush) {
@@ -1029,6 +1284,15 @@ export default {
       if (request.method !== 'POST') return json({ error: 'Método no permitido' }, 405, headers);
       if (!/^application\/json/.test(request.headers.get('content-type') || '')) return json({ error: 'Petición no válida' }, 415, headers);
       return handleAi(request, env, url.pathname, headers);
+    }
+
+    if (url.pathname.startsWith('/sellado/')) return handleSealed(url, ctx, headers);
+    if (isShow) {
+      try {
+        return await handleShowcase(request, env, url, headers);
+      } catch {
+        return json({ error: 'No se pudo completar la petición del escaparate' }, 500, headers);
+      }
     }
 
     const route = ROUTES[url.pathname] ?? dynamicRoute(url.pathname);
@@ -1062,7 +1326,7 @@ export default {
         {
           headers: route.auth
             ? { Authorization: `Bearer ${env.PPT_API_KEY}`, Accept: 'application/json' }
-            : { Accept: route.transform ? 'application/xml' : 'application/json', 'User-Agent': 'ArtDeck/1.0' },
+            : { Accept: route.transform ? 'application/xml' : 'application/json', 'User-Agent': 'ArtDeck/1.4' },
         },
         route.tries ?? 3,
       );

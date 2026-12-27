@@ -107,6 +107,7 @@ self.addEventListener('fetch', (event) => {
     url.hostname === 'assets.tcgdex.net' ||
     url.hostname === 'images.pokemontcg.io' ||
     url.hostname === 'images.scrydex.com' ||
+    url.hostname === 'tcgplayer-cdn.tcgplayer.com' ||
     url.pathname.startsWith('/media/static/Card_Images/')
   ) {
     return event.respondWith(cacheFirst(req, IMAGES, MAX_IMAGES));
