@@ -5,6 +5,7 @@ import { Button, Card, CardThumb, Chip, ChipRow, EmptyState, Field, Muted, Secti
 import { marketByLanguageAndGrade, ServerError } from '@/lib/marketData';
 import { isOnePiece, usdPerEur } from '@/lib/onepiece';
 import { eur } from '@/lib/pricing';
+import { NumberField, parseAmount } from '@/components/NumberField';
 import { useStore } from '@/lib/store';
 import { languageLabel } from '@/lib/tcgdex';
 import { colors, spacing } from '@/lib/theme';
@@ -195,6 +196,12 @@ export default function ItemScreen() {
               Comprobar el certificado en la web de PSA →
             </Text>
           ) : null}
+          <NumberField
+            label="Lo que te costó gradearla (€, con envío)"
+            value={item.graded.cost}
+            onCommit={(t) => patch({ graded: { ...item.graded!, cost: parseAmount(t) } })}
+            placeholder="Opcional, para tus ganancias reales"
+          />
           <Text style={{ color: colors.text, fontWeight: '700' }}>
             Valor: {item.graded.value !== undefined ? eur(item.graded.value) : 'sin actualizar'}
           </Text>

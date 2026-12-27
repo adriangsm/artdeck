@@ -2,6 +2,7 @@ import { Stack } from 'expo-router';
 import { useEffect } from 'react';
 import { Platform } from 'react-native';
 import { StatusBar } from 'expo-status-bar';
+import { CloudSync } from '@/components/CloudBackup';
 import { PushSync } from '@/components/PushSync';
 import { PwaBanners } from '@/components/PwaBanners';
 import { AlertsProvider } from '@/lib/alerts';
@@ -40,10 +41,16 @@ export default function RootLayout() {
           <Stack.Screen name="pieza/[id]" options={{ title: 'En tu colección' }} />
           <Stack.Screen name="sellado" options={{ title: 'Producto sellado' }} />
           <Stack.Screen name="pregradeos/index" options={{ title: 'Tus pregradeos' }} />
+          <Stack.Screen name="asistente" options={{ title: 'Asistente' }} />
+          <Stack.Screen name="ganancias" options={{ title: 'Ganancias reales' }} />
+          <Stack.Screen name="informe" options={{ title: 'Tu semana' }} />
+          <Stack.Screen name="oferta" options={{ title: '¿Es buena oferta?' }} />
+          <Stack.Screen name="autenticidad" options={{ title: '¿Es auténtica?' }} />
           <Stack.Screen name="pregradeos/[id]" options={{ title: 'Pregradeo' }} />
         </Stack>
         <PwaBanners />
         <PushSync />
+        <CloudSync />
       </AlertsProvider>
     </StoreProvider>
   );

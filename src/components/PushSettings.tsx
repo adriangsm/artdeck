@@ -8,18 +8,22 @@ import { useStore } from '@/lib/store';
 import { colors, spacing } from '@/lib/theme';
 import type { CollectionItem, WishlistItem } from '@/lib/types';
 
-/** Cartas que vigila el servidor: las de tu colección y los deseos con precio objetivo (Pokémon). */
+/** Cartas que vigila el servidor: las de tu colección y los deseos con precio objetivo (Pokémon y One Piece). */
 export function buildWatch(collection: CollectionItem[], wishlist: WishlistItem[]): WatchItem[] {
   const out = new Map<string, WatchItem>();
   for (const c of collection) {
-    if (c.game === 'onepiece' || isOnePiece(c.cardId) || c.graded) continue;
-    const holo = c.finish === 'holo' || c.finish === 'reverse';
-    out.set(`${c.lang}:${c.cardId}:${holo}`, { lang: c.lang, cardId: c.cardId, holo, name: c.name, kind: 'coleccion' });
+    if (c.graded) continue;
+    // One Piece: un solo precio por carta (en inglés), sin holo.
+    const op = c.game === 'onepiece' || isOnePiece(c.cardId);
+    const lang = op ? 'en' : c.lang;
+    const holo = !op && (c.finish === 'holo' || c.finish === 'reverse');
+    out.set(`${lang}:${c.cardId}:${holo}`, { lang, cardId: c.cardId, holo, name: c.name, kind: 'coleccion' });
   }
   for (const w of wishlist) {
-    if (w.maxPrice === undefined || isOnePiece(w.cardId)) continue;
+    if (w.maxPrice === undefined) continue;
+    const op = isOnePiece(w.cardId);
     out.set(`deseo:${w.lang}:${w.cardId}`, {
-      lang: w.lang,
+      lang: op ? 'en' : w.lang,
       cardId: w.cardId,
       holo: false,
       name: w.name,

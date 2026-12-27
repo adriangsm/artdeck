@@ -116,7 +116,7 @@ export function pickProvider(status: AiStatus, preferred?: AiProvider): AiProvid
   return null;
 }
 
-async function post<T>(path: string, body: unknown): Promise<T> {
+export async function post<T>(path: string, body: unknown): Promise<T> {
   const url = getServerUrl();
   if (!url) throw new AiError('Configura tu servidor en Ajustes');
   let res: Response;
@@ -211,4 +211,16 @@ export function photoForAi(src: HTMLCanvasElement): string {
 
 export function aiIdentify(provider: AiProvider, image: string): Promise<AiIdentity> {
   return post<AiIdentity>('/ia/identificar', { proveedor: provider, imagen: image });
+}
+
+export interface AiAuth {
+  veredicto: 'normal' | 'revisar' | 'sospechosa' | 'no_se';
+  senales: string[];
+  consejo: string;
+  proveedor: AiProvider;
+}
+
+/** Opinión de la IA sobre si la carta parece auténtica (imagen oficial + tu foto). Orientativa. */
+export function aiAuthenticity(provider: AiProvider, official: string, photo: string, name: string): Promise<AiAuth> {
+  return post<AiAuth>('/ia/autenticidad', { proveedor: provider, oficial: official, imagen: photo, carta: name });
 }

@@ -297,6 +297,21 @@ export default function CardScreen() {
             }}
           />
           <Button
+            label="🛡️ ¿Es auténtica?"
+            variant="secondary"
+            onPress={() =>
+              router.push({
+                pathname: '/autenticidad',
+                params: { lang, cardId: card.id, name: card.name, ...(card.image ? { image: card.image } : {}) },
+              })
+            }
+          />
+          <Button
+            label="🏷️ ¿Es buena oferta?"
+            variant="secondary"
+            onPress={() => router.push({ pathname: '/oferta', params: { lang, cardId: card.id } })}
+          />
+          <Button
             label="🔍 Pregradear esta carta"
             variant="secondary"
             onPress={() =>

@@ -19,6 +19,14 @@ export interface Settings {
   gradingFees?: Record<string, number>;
   /** Envío y seguro por carta al gradear (€). */
   gradingShipping?: number;
+  /** Comisión al vender (%), p. ej. la de Cardmarket. */
+  sellFeePct?: number;
+  /** Coste fijo por venta (€): sobre, protector, envío que pagas tú. */
+  sellFixed?: number;
+  /** Copia en la nube: código secreto (cifra los datos; el servidor no puede leerlos). */
+  cloudCode?: string;
+  /** Última copia en la nube (ISO). */
+  cloudLast?: string;
 }
 
 export interface UserData {

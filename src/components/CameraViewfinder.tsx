@@ -19,6 +19,7 @@ export function CameraViewfinder({
   guides,
   margin = 0,
   keepOpen,
+  auto: autoInitial,
 }: {
   onCapture: (card: HTMLCanvasElement) => void;
   onCancel: () => void;
@@ -29,11 +30,17 @@ export function CameraViewfinder({
   margin?: number;
   /** Escaneo en serie: el visor sigue abierto tras cada foto (con un destello de aviso). */
   keepOpen?: boolean;
+  /** Captura automática cuando la carta está quieta y enfocada. */
+  auto?: boolean;
 }) {
   const video = useRef<HTMLVideoElement | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
   const [flash, setFlash] = useState(false);
+  const [auto, setAuto] = useState(!!autoInitial);
+  const [steady, setSteady] = useState(0); // 0..1, progreso hasta disparar
+  const captureRef = useRef<() => void>(() => {});
+  const manualShot = useRef(false); // capturaste a mano: la automática no repite esa carta
 
   useEffect(() => {
     let stream: MediaStream | null = null;
@@ -66,6 +73,78 @@ export function CameraViewfinder({
     };
   }, []);
 
+  // Captura automática: mira el marco 5 veces por segundo y dispara cuando la
+  // imagen está quieta, enfocada y con algo dentro (y, en serie, cuando ha
+  // cambiado de carta desde la última foto).
+  useEffect(() => {
+    if (!auto || !ready) return;
+    const c = document.createElement('canvas');
+    const W = 72;
+    const H = Math.round(W * CARD_RATIO);
+    c.width = W;
+    c.height = H;
+    const ctx = c.getContext('2d', { willReadFrequently: true });
+    if (!ctx) return;
+    let prev: Float32Array | null = null;
+    let last: Float32Array | null = null; // fotograma de la última captura
+    let still = 0;
+    let cooldown = 0;
+    const NEED = 4;
+    const t = setInterval(() => {
+      const v = video.current;
+      if (!v || !v.videoWidth) return;
+      const r = frameRect(v, 0);
+      ctx.drawImage(v, r.sx, r.sy, r.sw, r.sh, 0, 0, W, H);
+      const d = ctx.getImageData(0, 0, W, H).data;
+      const g = new Float32Array(W * H);
+      let mean = 0;
+      for (let i = 0, k = 0; i < W * H; i++, k += 4) ((g[i] = 0.299 * d[k] + 0.587 * d[k + 1] + 0.114 * d[k + 2]), (mean += g[i]));
+      mean /= W * H;
+      let variance = 0;
+      let lap = 0;
+      for (let y = 1; y < H - 1; y++) {
+        for (let x = 1; x < W - 1; x++) {
+          const i = y * W + x;
+          variance += (g[i] - mean) ** 2;
+          lap += Math.abs(4 * g[i] - g[i - 1] - g[i + 1] - g[i - W] - g[i + W]);
+        }
+      }
+      variance = Math.sqrt(variance / (W * H));
+      lap /= W * H;
+      const diff = (a: Float32Array | null, b: Float32Array) => {
+        if (!a) return 255;
+        let s = 0;
+        for (let i = 0; i < b.length; i++) s += Math.abs(a[i] - b[i]);
+        return s / b.length;
+      };
+      const motion = diff(prev, g);
+      prev = g;
+      if (manualShot.current) {
+        manualShot.current = false;
+        last = g;
+        still = 0;
+        cooldown = 6;
+      }
+      if (cooldown > 0) {
+        cooldown--;
+        setSteady(0);
+        return;
+      }
+      const content = variance > 22 && lap > 6; // hay algo con detalle (no una mesa lisa)
+      const changed = diff(last, g) > 18; // en serie: otra carta
+      if (content && changed && motion < 4) still++;
+      else still = 0;
+      setSteady(Math.min(1, still / NEED));
+      if (still >= NEED) {
+        still = 0;
+        last = g;
+        cooldown = 6;
+        captureRef.current();
+      }
+    }, 200);
+    return () => clearInterval(t);
+  }, [auto, ready]);
+
   function capture() {
     const v = video.current;
     if (!v || !v.videoWidth) return;
@@ -97,6 +176,26 @@ export function CameraViewfinder({
       setTimeout(() => setFlash(false), 180);
     }
     onCapture(out);
+  }
+  captureRef.current = capture;
+
+  /** Parte del fotograma real que corresponde al marco que ve el usuario. */
+  function frameRect(v: HTMLVideoElement, pad: number) {
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+    const dw = v.clientWidth || vw;
+    const dh = v.clientHeight || vh;
+    const scale = Math.max(dw / vw, dh / vh);
+    const offX = (vw * scale - dw) / 2;
+    const offY = (vh * scale - dh) / 2;
+    const fw = dw * FRAME_WIDTH;
+    const fh = fw * CARD_RATIO;
+    const fx = (dw - fw) / 2;
+    const fy = (dh - fh) / 2;
+    const p = fw * pad;
+    const sx = Math.max(0, (fx - p + offX) / scale);
+    const sy = Math.max(0, (fy - p + offY) / scale);
+    return { sx, sy, sw: Math.min(vw - sx, (fw + 2 * p) / scale), sh: Math.min(vh - sy, (fh + 2 * p) / scale) };
   }
 
   if (error) {
@@ -187,6 +286,23 @@ export function CameraViewfinder({
           {hint}
         </Text>
       </View>
+      {autoInitial !== undefined ? (
+        <Pressable
+          onPress={() => setAuto((a) => !a)}
+          accessibilityRole="switch"
+          accessibilityState={{ checked: auto }}
+          style={{ flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm, gap: spacing.sm }}
+        >
+          <Text style={{ color: auto ? colors.accent : colors.textMuted, fontWeight: '700' }}>{auto ? '◉' : '○'} Captura automática</Text>
+          {auto ? (
+            <View style={{ flex: 1, height: 4, borderRadius: 2, backgroundColor: colors.surfaceAlt, overflow: 'hidden' }}>
+              <View style={{ width: `${Math.round(steady * 100)}%`, height: 4, backgroundColor: colors.accent }} />
+            </View>
+          ) : (
+            <Text style={{ color: colors.textMuted, fontSize: 12 }}>(se hace sola con la carta quieta)</Text>
+          )}
+        </Pressable>
+      ) : null}
       <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
         <Pressable
           onPress={onCancel}
@@ -201,7 +317,10 @@ export function CameraViewfinder({
           <Text style={{ color: colors.text, fontWeight: '600' }}>Cancelar</Text>
         </Pressable>
         <Pressable
-          onPress={capture}
+          onPress={() => {
+            manualShot.current = true;
+            capture();
+          }}
           disabled={!ready}
           accessibilityLabel="Capturar"
           style={{

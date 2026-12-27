@@ -2,11 +2,13 @@
 // One Piece), buscarla en el catálogo y, si no sale clara, pedir ayuda a la IA.
 
 import { aiIdentify, photoForAi, type AiProvider } from './ai';
+import type { Quad } from './artHash';
+import { matchArt, type ArtEntry, type ArtMatch } from './artIndex';
 import { cropCard } from './cardLocate';
 import { warmUpOcr } from './ocr';
 import { findCandidates, mergeNumbers, parseNames, parseNumbers, type ScanCandidate, type ScanGuess } from './scan';
 import { hasGoodNumber, readCard, readOnePiece } from './scanReader';
-import { LANGUAGES, listSets } from './tcgdex';
+import { getCard, LANGUAGES, listSets } from './tcgdex';
 
 export type ScanGame = 'pokemon' | 'onepiece';
 
@@ -17,8 +19,10 @@ export interface ScanOutcome {
   /** Lo leído, para mostrarlo en los campos editables. */
   name: string;
   number: string;
-  /** Cómo se identificó: lector de texto o IA. */
-  via: 'ocr' | 'ia';
+  /** Cómo se identificó: ilustración, lector de texto o IA. */
+  via: 'imagen' | 'ocr' | 'ia';
+  /** Huella de la ilustración de la foto, para aprender si la corriges. */
+  print?: string;
   /** Aviso para el usuario (p. ej. la IA no respondió). */
   note?: string;
 }
@@ -48,16 +52,31 @@ export async function scanPhoto(photo: HTMLCanvasElement, o: ScanOptions): Promi
   const check = () => {
     if (o.cancelled()) throw new Cancelled();
   };
+  // 1) La ilustración: rápida y no depende de leer letras pequeñas.
+  let art: ArtMatch | null = null;
+  if (o.game === 'pokemon') {
+    o.onStatus('Mirando la ilustración…');
+    art = await matchArt(photo, o.framed, o.lang).catch(() => null);
+    check();
+    if (art?.sure && art.group.length === 1) {
+      const r = await artOutcome(art.group, o.lang, true);
+      check();
+      if (r) return { ...r, print: art.print };
+    }
+  }
+  const print = art?.print;
+
   o.onStatus('Preparando el lector…');
   await warmUpOcr((p) => o.onStatus(`Descargando el lector de texto (solo la primera vez)… ${Math.round(p * 100)} %`));
   check();
 
-  // Foto libre: buscamos la carta dentro de la foto y la recortamos.
+  // Foto libre: la carta enderezada con sus 4 esquinas (si la ilustración las
+  // encontró) o, si no, recortada.
   let card = photo;
   let framed = o.framed;
   if (!framed) {
     o.onStatus('Buscando la carta en la foto…');
-    const cropped = cropCard(photo);
+    const cropped = art?.quad && !isWhole(art.quad, photo) ? rectify(photo, art.quad) : cropCard(photo);
     if (cropped) {
       card = cropped;
       framed = true;
@@ -67,7 +86,9 @@ export async function scanPhoto(photo: HTMLCanvasElement, o: ScanOptions): Promi
   const out =
     o.game === 'onepiece' ? await scanOnePiece(photo, card, framed, o, check) : await scanPokemon(photo, card, framed, o.lang, o, check);
   check();
-  if (confident(out)) return out;
+  const combined = art ? await combineArt(out, art, o.lang) : out;
+  check();
+  if (confident(combined)) return { ...combined, print };
 
   // ¿Es en realidad del otro juego? Una carta de One Piece escaneada en modo
   // Pokémon (o al revés) se reconoce por su código o por su número.
@@ -81,7 +102,8 @@ export async function scanPhoto(photo: HTMLCanvasElement, o: ScanOptions): Promi
       if (op.candidates.some((c) => c.numberMatch)) return { ...op, note: 'Parece de One Piece: he cambiado de juego.' };
     }
   }
-  if (!o.ai) return out;
+  const fallback = { ...combined, print };
+  if (!o.ai) return fallback;
 
   // El lector no ha dado con la carta exacta: probamos con la IA.
   o.onStatus('No la veo clara: se la enseño a la IA…');
@@ -97,7 +119,15 @@ export async function scanPhoto(photo: HTMLCanvasElement, o: ScanOptions): Promi
         id.nombre,
       ]);
       if (candidates.length)
-        return withOcr(out, { game, lang: 'en', candidates, name: id.nombreIngles || id.nombre, number: codes[0] ?? id.numero, via: 'ia' });
+        return withOcr(fallback, {
+          game,
+          lang: 'en',
+          print,
+          candidates,
+          name: id.nombreIngles || id.nombre,
+          number: codes[0] ?? id.numero,
+          via: 'ia',
+        });
     } else {
       const lang = LANGUAGES.some((l) => l.code === id.idioma) ? id.idioma : o.lang;
       const numbers = id.numero ? (id.numero.includes('/') ? parseNumbers(id.numero) : [{ number: id.numero.toUpperCase() }]) : [];
@@ -105,19 +135,20 @@ export async function scanPhoto(photo: HTMLCanvasElement, o: ScanOptions): Promi
       o.onStatus('Buscando en el catálogo lo que dice la IA…');
       const candidates = await findCandidates(lang, { numbers, names, nameText: names.join(' ') });
       if (candidates.length)
-        return withOcr(out, {
+        return withOcr(fallback, {
           game,
           lang,
+          print,
           candidates,
           name: candidates[0]?.nameMatch ? candidates[0].name : id.nombre,
           number: id.numero,
           via: 'ia',
         });
     }
-    return { ...out, note: 'La IA tampoco ha dado con ella.' };
+    return { ...fallback, note: fallback.candidates.length ? fallback.note : 'La IA tampoco ha dado con ella.' };
   } catch (e) {
     if (isCancelled(e)) throw e;
-    return { ...out, note: 'La IA no ha podido ayudar ahora mismo.' };
+    return { ...fallback, note: fallback.candidates.length ? fallback.note : 'La IA no ha podido ayudar ahora mismo.' };
   }
 }
 
@@ -142,6 +173,7 @@ function withOcr(ocr: ScanOutcome, ia: ScanOutcome): ScanOutcome {
  * comparar, así que basta con el número y el total.
  */
 function confident(out: ScanOutcome): boolean {
+  if (out.via === 'imagen') return out.candidates.filter((c) => c.numberMatch && c.nameMatch).length === 1;
   const nonLatin = out.game === 'pokemon' && /^(ja|ko|zh|th)/.test(out.lang);
   return out.candidates.some((c) => c.numberMatch && (c.nameMatch || (nonLatin && c.total !== undefined) || out.game === 'onepiece'));
 }
@@ -258,4 +290,136 @@ async function opCandidates(
     }
   }
   return [...out.values()].sort((a, b) => Number(b.numberMatch) - Number(a.numberMatch) || Number(b.nameMatch) - Number(a.nameMatch));
+}
+
+// ---------------------------------------------------------------------------
+// Ilustración
+
+const nonLatinLang = (l: string) => /^(ja|ko|zh|th)/.test(l);
+
+/** Candidatas a partir de entradas del índice de ilustraciones. */
+async function artOutcome(entries: ArtEntry[], lang: string, sure: boolean): Promise<ScanOutcome | null> {
+  const found = await Promise.all(
+    entries.slice(0, 8).map(async (e) => {
+      // Las entradas en inglés valen para los idiomas con alfabeto latino.
+      const want = e.lang === 'en' && !nonLatinLang(lang) ? lang : e.lang;
+      for (const l of want === 'en' ? ['en'] : [want, 'en']) {
+        try {
+          const c = await getCard(l, e.id);
+          return { lang: l, c };
+        } catch {
+          /* probar el siguiente idioma */
+        }
+      }
+      return null;
+    }),
+  );
+  const ok = found.filter((f): f is NonNullable<typeof f> => !!f);
+  if (!ok.length) return null;
+  const outLang = ok[0].lang;
+  const candidates: ScanCandidate[] = ok
+    .filter((f) => f.lang === outLang)
+    .map(({ c }) => ({
+      id: c.id,
+      localId: c.localId,
+      name: c.name,
+      image: c.image,
+      setName: c.set?.name ?? '',
+      total: c.set?.cardCount?.official,
+      numberMatch: true,
+      nameMatch: sure && entries.length === 1,
+    }));
+  const top = candidates[0];
+  return {
+    game: 'pokemon',
+    lang: outLang,
+    candidates,
+    name: top.name,
+    number: top.total ? `${top.localId}/${top.total}` : top.localId,
+    via: 'imagen',
+    note: candidates.length > 1 ? 'Esta ilustración sale en varias expansiones: elige la tuya (mira el número de abajo).' : undefined,
+  };
+}
+
+/**
+ * Junta lo leído con la ilustración:
+ *  - si la ilustración es segura (reimpresiones), el número decide entre ellas;
+ *  - si el lector dudaba y una de sus candidatas tiene esa ilustración, es esa;
+ *  - si el lector no encontró nada exacto, se proponen las de la ilustración.
+ */
+async function combineArt(out: ScanOutcome, art: ArtMatch, lang: string): Promise<ScanOutcome> {
+  if (out.game !== 'pokemon') return out;
+  const ids = new Set(art.hits.map((h) => h.id));
+  if (art.sure && art.group.length) {
+    const groupIds = new Set(art.group.map((g) => g.id));
+    const exact = out.candidates.filter((c) => groupIds.has(c.id) && c.numberMatch);
+    if (exact.length === 1) return { ...out, via: 'ocr', candidates: [{ ...exact[0], nameMatch: true }] };
+    const r = await artOutcome(art.group, lang, true);
+    return r ?? out;
+  }
+  if (confident(out)) {
+    // Si el lector y la ilustración apuntan a la misma, mejor; si no, se fía del lector.
+    return out;
+  }
+  const agreed = out.candidates.filter((c) => ids.has(c.id));
+  if (agreed.length === 1)
+    return { ...out, candidates: [{ ...agreed[0], numberMatch: true, nameMatch: true }, ...out.candidates.filter((c) => c !== agreed[0])] };
+  if (!out.candidates.some((c) => c.numberMatch) && art.hits.length) {
+    const r = await artOutcome(art.hits.slice(0, 4), lang, false);
+    if (r) {
+      const extra = out.candidates.filter((c) => !r.candidates.some((x) => x.id === c.id));
+      return {
+        ...r,
+        lang: r.lang,
+        name: out.name || r.name,
+        number: out.number || r.number,
+        candidates: [...r.candidates, ...(r.lang === out.lang ? extra : [])],
+        note: 'Por la ilustración, puede ser una de estas.',
+      };
+    }
+  }
+  return out;
+}
+
+function isWhole(q: Quad, c: HTMLCanvasElement) {
+  return q[0].x <= 1 && q[0].y <= 1 && Math.abs(q[2].x - c.width) <= 2 && Math.abs(q[2].y - c.height) <= 2;
+}
+
+/** La carta enderezada (sin perspectiva ni giro), a buena resolución para leerla. */
+export function rectify(photo: HTMLCanvasElement, q: Quad, height = 1400): HTMLCanvasElement | null {
+  const sideLen = Math.hypot(q[3].x - q[0].x, q[3].y - q[0].y);
+  const H = Math.round(Math.min(height, Math.max(400, sideLen)));
+  const W = Math.round((H * 63) / 88);
+  const sctx = photo.getContext('2d', { willReadFrequently: true });
+  if (!sctx) return null;
+  const src = sctx.getImageData(0, 0, photo.width, photo.height);
+  const out = document.createElement('canvas');
+  out.width = W;
+  out.height = H;
+  const octx = out.getContext('2d')!;
+  const dst = octx.createImageData(W, H);
+  // Homografía bilineal sencilla: interpolación en el cuadrilátero.
+  const [tl, tr, br, bl] = q;
+  const sw = src.width;
+  const sh = src.height;
+  for (let j = 0; j < H; j++) {
+    const v = (j + 0.5) / H;
+    const lx = tl.x + (bl.x - tl.x) * v;
+    const ly = tl.y + (bl.y - tl.y) * v;
+    const rx = tr.x + (br.x - tr.x) * v;
+    const ry = tr.y + (br.y - tr.y) * v;
+    for (let i = 0; i < W; i++) {
+      const u = (i + 0.5) / W;
+      const x = Math.min(sw - 1, Math.max(0, Math.round(lx + (rx - lx) * u)));
+      const y = Math.min(sh - 1, Math.max(0, Math.round(ly + (ry - ly) * u)));
+      const si = (y * sw + x) * 4;
+      const di = (j * W + i) * 4;
+      dst.data[di] = src.data[si];
+      dst.data[di + 1] = src.data[si + 1];
+      dst.data[di + 2] = src.data[si + 2];
+      dst.data[di + 3] = 255;
+    }
+  }
+  octx.putImageData(dst, 0, 0);
+  return out;
 }

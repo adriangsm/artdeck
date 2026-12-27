@@ -116,6 +116,12 @@ export default function HomeScreen() {
         <Quick icon="❤️" label={`Deseos${wishlist.length ? ` (${wishlist.length})` : ''}`} onPress={() => router.push('/deseos')} />
         <Quick icon="📦" label="Sellado" onPress={() => router.push('/sellado')} />
       </View>
+      <View style={{ flexDirection: 'row', gap: spacing.sm, marginTop: spacing.sm }}>
+        <Quick icon="🤖" label="Asistente" onPress={() => router.push('/asistente')} />
+        <Quick icon="💶" label="Ganancias" onPress={() => router.push('/ganancias')} />
+        <Quick icon="🏷️" label="¿Oferta?" onPress={() => router.push('/oferta')} />
+        <Quick icon="📊" label="Tu semana" onPress={() => router.push('/informe')} />
+      </View>
 
       {jewels.length ? (
         <>

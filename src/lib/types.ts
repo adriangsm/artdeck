@@ -65,6 +65,8 @@ export interface GradedInfo {
   /** Valor en euros según ventas reales (se actualiza a mano desde la ficha). */
   value?: number;
   valueDate?: string; // ISO
+  /** Lo que te costó gradearla (tarifa, envío y seguro), en euros. */
+  cost?: number;
 }
 
 export type SealedKind = 'etb' | 'caja' | 'sobre' | 'blister' | 'coleccion' | 'lata' | 'otro';

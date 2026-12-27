@@ -17,7 +17,14 @@ interface BackupFile {
 export const backupSupported = Platform.OS === 'web';
 
 export async function exportBackup(data: UserData, history?: PriceHistory): Promise<'shared' | 'downloaded' | 'cancelled'> {
-  const file: BackupFile = { app: 'artdeck', version: 1, exportedAt: new Date().toISOString(), data, history };
+  // El código de la copia en la nube no va en el archivo (quien lo tuviera podría leer tu copia).
+  const file: BackupFile = {
+    app: 'artdeck',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    data: { ...data, settings: { ...data.settings, cloudCode: undefined, cloudLast: undefined } },
+    history,
+  };
   const name = `artdeck-copia-${new Date().toISOString().slice(0, 10)}.json`;
   const blob = new Blob([JSON.stringify(file, null, 2)], { type: 'application/json' });
   const nav = globalThis.navigator as Navigator & { canShare?: (d: ShareData) => boolean };
@@ -50,25 +57,41 @@ export function pickBackup(): Promise<{ data: UserData; history?: PriceHistory }
       const file = input.files?.[0];
       if (!file) return resolve(null);
       try {
-        const parsed = JSON.parse(await file.text()) as Partial<BackupFile>;
-        if (parsed.app !== 'artdeck' || !parsed.data) throw new Error('El archivo no es una copia de ArtDeck');
-        const d = parsed.data;
-        resolve({
-          data: {
-            collection: cleanList(d.collection),
-            wishlist: cleanList(d.wishlist),
-            transactions: cleanList(d.transactions),
-            sealed: cleanSealed(d.sealed),
-            settings: cleanSettings(d.settings),
-          },
-          history: cleanHistory(parsed.history),
-        });
+        resolve(parseBackup(JSON.parse(await file.text())));
       } catch (e) {
         reject(e instanceof Error ? e : new Error('Archivo no válido'));
       }
     };
     input.click();
   });
+}
+
+/** Valida una copia (archivo o nube) y devuelve solo lo que tiene la forma esperada. */
+export function parseBackup(raw: unknown): { data: UserData; history?: PriceHistory } {
+  const parsed = (raw ?? {}) as Partial<BackupFile>;
+  if (parsed.app !== 'artdeck' || !parsed.data) throw new Error('No es una copia de ArtDeck');
+  const d = parsed.data;
+  return {
+    data: {
+      collection: cleanList(d.collection),
+      wishlist: cleanList(d.wishlist),
+      transactions: cleanList(d.transactions),
+      sealed: cleanSealed(d.sealed),
+      settings: cleanSettings(d.settings),
+    },
+    history: cleanHistory(parsed.history),
+  };
+}
+
+/** Contenido de una copia (para la nube), sin el código de la nube. */
+export function backupPayload(data: UserData, history?: PriceHistory): BackupFile {
+  return {
+    app: 'artdeck',
+    version: 1,
+    exportedAt: new Date().toISOString(),
+    data: { ...data, settings: { ...data.settings, cloudCode: undefined, cloudLast: undefined } },
+    history,
+  };
 }
 
 // --- Validación de copias ------------------------------------------------------
@@ -129,6 +152,7 @@ function cleanGraded(g: unknown) {
     cert: cert && /^[A-Za-z0-9-]+$/.test(cert) ? cert : undefined,
     value: num(r.value),
     valueDate: str(r.valueDate, 30),
+    cost: num(r.cost),
   };
 }
 
@@ -186,6 +210,10 @@ function cleanSettings(s: unknown): UserData['settings'] {
     aiProvider: r.aiProvider === 'claude' ? 'claude' : r.aiProvider === 'cloudflare' ? 'cloudflare' : undefined,
     gradingFees: cleanFees(r.gradingFees),
     gradingShipping: num(r.gradingShipping),
+    sellFeePct: num(r.sellFeePct),
+    sellFixed: num(r.sellFixed),
+    cloudCode: typeof r.cloudCode === 'string' && /^[A-Z2-9-]{20,40}$/.test(r.cloudCode) ? r.cloudCode : undefined,
+    cloudLast: str(r.cloudLast, 30),
   };
 }
 

@@ -9,8 +9,10 @@ import { warmUpOcr } from '@/lib/ocr';
 import { aiStatus, pickProvider, type AiProvider } from '@/lib/ai';
 import { findCandidates, parseNumbers, type ScanCandidate } from '@/lib/scan';
 import { isCancelled, scanPhoto, type ScanGame, type ScanOutcome } from '@/lib/scanFlow';
+import { learnArt, loadArtIndex, refreshArtIndex } from '@/lib/artIndex';
 import { useStore } from '@/lib/store';
-import { fillMissingImages, languageLabel, LANGUAGES } from '@/lib/tcgdex';
+import { fillMissingImages, getCard, languageLabel, LANGUAGES } from '@/lib/tcgdex';
+import { FINISHES, type Finish } from '@/lib/types';
 import { colors, radius, spacing } from '@/lib/theme';
 
 type Phase = 'idle' | 'camera' | 'reading' | 'done';
@@ -25,6 +27,7 @@ interface SerialEntry {
   lang: string;
   candidates: ScanCandidate[];
   label?: string;
+  print?: string;
 }
 
 export default function ScanScreen() {
@@ -53,6 +56,22 @@ export default function ScanScreen() {
   const serialQueue = useRef<Promise<void>>(Promise.resolve());
   const serialKey = useRef(0);
   const run = useRef(0);
+  // Para aprender de tus correcciones: huella de la última foto y la carta que
+  // el escáner dio por segura (si la había).
+  const lastPrint = useRef<string | undefined>(undefined);
+  const autoSure = useRef<string | undefined>(undefined);
+  /** Carta que espera a que elijas su versión (normal, holo…). */
+  const [askFinish, setAskFinish] = useState<{ c: ScanCandidate; options: Finish[] } | null>(null);
+
+  // El índice de ilustraciones (3 MB, solo la primera vez) y las expansiones nuevas.
+  useEffect(() => {
+    const t = setTimeout(() => {
+      loadArtIndex()
+        .then(() => refreshArtIndex())
+        .catch(() => {});
+    }, 800);
+    return () => clearTimeout(t);
+  }, []);
 
   // Adelanta la descarga del lector mientras el usuario encuadra la carta.
   useEffect(() => {
@@ -77,11 +96,52 @@ export default function ScanScreen() {
     setResultGame(out.game);
     setResultLang(out.lang);
     if (out.game !== game) setGame(out.game);
-    if (out.game === 'pokemon' && out.lang !== lang) setLang(out.lang);
+    // Por la ilustración no se sabe el idioma: no cambiamos el que elegiste.
+    if (out.game === 'pokemon' && out.lang !== lang && out.via !== 'imagen') setLang(out.lang);
     setName(out.name);
     setNumber(out.number);
-    setNote(out.via === 'ia' ? 'Identificada con ayuda de la IA: comprueba que es la tuya.' : (out.note ?? null));
+    setNote(
+      out.via === 'ia'
+        ? 'Identificada con ayuda de la IA: comprueba que es la tuya.'
+        : (out.note ?? (out.via === 'imagen' && out.candidates.length === 1 ? 'Reconocida por la ilustración.' : null)),
+    );
     setResults(out.candidates);
+    lastPrint.current = out.print;
+    const sure = out.candidates.filter((c) => c.numberMatch && c.nameMatch);
+    autoSure.current = sure.length === 1 ? sure[0].id : undefined;
+  }
+
+  /** Si elegiste otra carta distinta de la que dio por segura, lo recuerda. */
+  function learn(c: ScanCandidate, l: string, print = lastPrint.current, sureId = autoSure.current) {
+    if (print && c.id !== sureId && resultGame === 'pokemon') learnArt(print, c.id, l);
+  }
+
+  /** Cambia el idioma de las cartas encontradas (misma carta, otro idioma). */
+  async function switchLang(l: string) {
+    setLang(l);
+    if (!results?.length || resultGame !== 'pokemon') return;
+    const id = ++run.current;
+    setStatus('Buscando en ese idioma…');
+    setPhase('reading');
+    const moved = await Promise.all(
+      results.map(async (c): Promise<ScanCandidate | null> => {
+        try {
+          const d = await getCard(l, c.id);
+          return { ...c, name: d.name, image: d.image ?? c.image, setName: d.set?.name ?? c.setName };
+        } catch {
+          return null;
+        }
+      }),
+    );
+    if (id !== run.current) return;
+    const ok = moved.filter((c): c is ScanCandidate => !!c);
+    setPhase('done');
+    if (!ok.length) {
+      setNote(`No encuentro esta carta en ${languageLabel(l).toLowerCase()} en el catálogo.`);
+      return;
+    }
+    setResultLang(l);
+    setResults(ok);
   }
 
   async function process(photo: HTMLCanvasElement, framed: boolean) {
@@ -130,11 +190,18 @@ export default function ScanScreen() {
         // Solo se añade sola si número y nombre señalan a una única carta.
         const sureList = exact.filter((c) => c.nameMatch || (out.game === 'onepiece' && exact.length === 1));
         const sure = sureList.length === 1 ? sureList[0] : undefined;
-        if (sure && out.via === 'ocr') {
-          addCard(sure, out.game, out.lang);
+        if (sure && out.via !== 'ia') {
+          const f = await finishesOf(sure, out.game, out.lang);
+          addCard(sure, out.game, out.lang, f.length === 1 ? f[0] : 'normal');
           update({ state: 'added', game: out.game, lang: out.lang, candidates: [sure], label: `${sure.name} · ${sure.localId}` });
         } else if (out.candidates.length) {
-          update({ state: 'choose', game: out.game, lang: out.lang, candidates: (exact.length ? exact : out.candidates).slice(0, 6) });
+          update({
+            state: 'choose',
+            game: out.game,
+            lang: out.lang,
+            print: out.print,
+            candidates: (exact.length ? exact : out.candidates).slice(0, 6),
+          });
         } else update({ state: 'failed' });
       } catch {
         update({ state: 'failed' });
@@ -143,6 +210,7 @@ export default function ScanScreen() {
   }
 
   function chooseSerial(entry: SerialEntry, c: ScanCandidate) {
+    if (entry.print && entry.game === 'pokemon') learnArt(entry.print, c.id, entry.lang);
     addCard(c, entry.game, entry.lang);
     setEntries((list) =>
       list.map((e) => (e.key === entry.key ? { ...e, state: 'added', candidates: [c], label: `${c.name} · ${c.localId}` } : e)),
@@ -221,6 +289,7 @@ export default function ScanScreen() {
   }
 
   function grade(c: ScanCandidate) {
+    learn(c, resultLang);
     if (lastPhoto.current) keepScanPhoto(lastPhoto.current, c.id);
     const owned = collection.find((x) => x.cardId === c.id && x.lang === resultLang);
     router.push({
@@ -236,7 +305,26 @@ export default function ScanScreen() {
     });
   }
 
-  function addCard(c: ScanCandidate, g: ScanGame, l: string) {
+  /** Versiones que existen de la carta (normal, holo, reverse, 1ª edición). */
+  async function finishesOf(c: ScanCandidate, g: ScanGame, l: string): Promise<Finish[]> {
+    if (g !== 'pokemon') return [];
+    try {
+      const v = (await getCard(l, c.id)).variants ?? {};
+      return FINISHES.map((f) => f.code).filter((f) => v[f]);
+    } catch {
+      return [];
+    }
+  }
+
+  /** Añadir desde el resultado: si hay varias versiones, pregunta cuál. */
+  async function tapAdd(c: ScanCandidate) {
+    learn(c, resultLang);
+    const options = await finishesOf(c, resultGame, resultLang);
+    if (options.length > 1) return setAskFinish({ c, options });
+    addCard(c, resultGame, resultLang, options[0]);
+  }
+
+  function addCard(c: ScanCandidate, g: ScanGame, l: string, finish: Finish = 'normal') {
     addToCollection({
       game: g,
       cardId: c.id,
@@ -246,7 +334,7 @@ export default function ScanScreen() {
       localId: c.localId,
       image: c.image,
       condition: 'NM',
-      finish: 'normal',
+      finish,
       quantity: 1,
     });
     setAdded((a) => ({ ...a, [c.id]: (a[c.id] ?? 0) + 1 }));
@@ -312,8 +400,9 @@ export default function ScanScreen() {
           <CameraViewfinder
             onCancel={() => setPhase(results ? 'done' : 'idle')}
             margin={SCAN_MARGIN}
-            hint={serial ? `Carta ${entries.length + 1} · encuadra y pulsa` : 'Coloca la carta dentro del marco'}
+            hint={serial ? `Carta ${entries.length + 1} · encuadra y espera (o pulsa)` : 'Coloca la carta dentro del marco y espera'}
             keepOpen={serial}
+            auto
             onCapture={(full) => {
               if (serial) return serialCapture(full);
               lastPhoto.current = full;
@@ -435,24 +524,55 @@ export default function ScanScreen() {
                     : '¿Es esta?'}
               </SectionTitle>
             ) : null}
-            <ResultGrid
-              items={matches}
-              lang={resultLang}
-              added={added}
-              onAdd={(c) => addCard(c, resultGame, resultLang)}
-              onGrade={gradeMode ? grade : undefined}
-            />
+            <ResultGrid items={matches} lang={resultLang} added={added} onAdd={tapAdd} onGrade={gradeMode ? grade : undefined} />
             {others.length ? <SectionTitle>{matches.length ? 'Otras con ese nombre' : 'Cartas con ese nombre'}</SectionTitle> : null}
             {others.length && !matches.length && number.trim() ? (
               <Muted style={{ marginBottom: spacing.sm }}>Ninguna tiene el número {number}: elige la tuya o corrige el número.</Muted>
             ) : null}
-            <ResultGrid
-              items={others}
-              lang={resultLang}
-              added={added}
-              onAdd={(c) => addCard(c, resultGame, resultLang)}
-              onGrade={gradeMode ? grade : undefined}
-            />
+            <ResultGrid items={others} lang={resultLang} added={added} onAdd={tapAdd} onGrade={gradeMode ? grade : undefined} />
+            {matches.length === 1 && lastPhoto.current ? (
+              <Button
+                label="🛡️ ¿Es auténtica? Compárala con la oficial"
+                variant="secondary"
+                onPress={() => {
+                  const c = matches[0];
+                  if (lastPhoto.current) keepScanPhoto(lastPhoto.current, c.id);
+                  router.push({
+                    pathname: '/autenticidad',
+                    params: { lang: resultLang, cardId: c.id, name: c.name, ...(c.image ? { image: c.image } : {}) },
+                  });
+                }}
+              />
+            ) : null}
+            {askFinish ? (
+              <Card style={{ marginTop: spacing.md }}>
+                <Text style={styles.rowTitle}>¿Qué versión es tu {askFinish.c.name}?</Text>
+                <Muted style={{ marginBottom: spacing.sm }}>Por la foto no se distingue bien el brillo: dímelo tú.</Muted>
+                <ChipRow>
+                  {askFinish.options.map((f) => (
+                    <Chip
+                      key={f}
+                      label={FINISHES.find((x) => x.code === f)?.label ?? f}
+                      active={false}
+                      onPress={() => {
+                        addCard(askFinish.c, resultGame, resultLang, f);
+                        setAskFinish(null);
+                      }}
+                    />
+                  ))}
+                </ChipRow>
+              </Card>
+            ) : null}
+            {resultGame === 'pokemon' ? (
+              <View style={{ marginTop: spacing.md }}>
+                <Muted style={{ marginBottom: 6 }}>¿Tu carta está en otro idioma? Por la ilustración no se nota:</Muted>
+                <ChipRow>
+                  {LANGUAGES.map((l) => (
+                    <Chip key={l.code} label={l.label} active={l.code === resultLang} onPress={() => switchLang(l.code)} />
+                  ))}
+                </ChipRow>
+              </View>
+            ) : null}
             <Button label="📷 Escanear otra carta" onPress={fromPhoto} />
           </>
         )

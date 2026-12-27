@@ -7,6 +7,8 @@ import { DEFAULT_THRESHOLD, useAlerts } from '@/lib/alerts';
 import { aiStatus, pickProvider, PROVIDER_LABEL, type AiProvider, type AiStatus } from '@/lib/ai';
 import { testServer } from '@/lib/marketData';
 import { DEFAULT_FEES, DEFAULT_SHIPPING, FEES_DATE } from '@/lib/gradingFees';
+import { CloudBackup } from '@/components/CloudBackup';
+import { NumberField } from '@/components/NumberField';
 import { useStore } from '@/lib/store';
 import { GRADING_COMPANIES } from '@/lib/types';
 import { LANGUAGES } from '@/lib/tcgdex';
@@ -136,13 +138,15 @@ export default function SettingsScreen() {
         {msg ? <Text style={{ color: msg.ok ? colors.positive : colors.negative, marginTop: spacing.md }}>{msg.text}</Text> : null}
       </Card>
 
+      {backupSupported ? <CloudBackup /> : null}
+
       <SectionTitle>Sobre los precios</SectionTitle>
       <Muted>
         Pokémon: catálogo y precios de TCGdex (tcgdex.dev), con datos de Cardmarket y TCGplayer actualizados a diario. One Piece:
         optcgapi.com, con precios de mercado de TCGplayer pasados a euros. El precio por estado es una estimación de ArtDeck a partir de la
         tendencia. El lector del escáner es Tesseract.js y funciona dentro de tu móvil.
       </Muted>
-      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 1.2</Muted>
+      <Muted style={{ marginTop: spacing.xl, textAlign: 'center' }}>ArtDeck · versión 1.3</Muted>
     </ScrollView>
   );
 }
@@ -234,31 +238,5 @@ function FeeSettings() {
         ) : null}
       </Card>
     </>
-  );
-}
-
-/** Campo numérico que guarda al salir (así se puede escribir «12,5» sin que se corrija a medias). */
-function NumberField({
-  label,
-  value,
-  onCommit,
-  placeholder,
-}: {
-  label: string;
-  value?: number;
-  onCommit: (t: string) => void;
-  placeholder: string;
-}) {
-  const [text, setText] = useState(value !== undefined ? String(value).replace('.', ',') : '');
-  return (
-    <Field
-      label={label}
-      value={text}
-      onChangeText={setText}
-      onBlur={() => onCommit(text)}
-      onSubmitEditing={() => onCommit(text)}
-      placeholder={placeholder}
-      keyboardType="decimal-pad"
-    />
   );
 }
