@@ -24,6 +24,10 @@
  * Productos sellados (sobres, cajas, ETB…) de Pokémon y One Piece: precios diarios de TCGplayer
  * (mercado de EE. UU., en dólares) a través de tcgcsv.com, gratis y sin clave. Caché de 12 h.
  *
+ * Sellado en euros de Cardmarket (opcional): GitHub Actions envía cada día un resumen de la guía de
+ * precios pública de Cardmarket a POST /sellado/cm/subir. Necesita el KV «ALERTAS» y el secreto
+ * CM_CLAVE (la misma clave que ARTDECK_CLAVE en GitHub, mínimo 24 caracteres).
+ *
  * Copia en la nube (opcional): usa el mismo KV «ALERTAS» (o uno llamado COPIAS). Los datos llegan
  * cifrados desde el móvil con un código que solo tiene el usuario: el servidor no puede leerlos.
  */
@@ -41,7 +45,7 @@ const OP_PATH =
 
 const TCG_BASE = 'https://tcgcsv.com/tcgplayer';
 // tcgcsv pide un User-Agent propio; no incluye ningún dato del usuario.
-const TCG_UA = 'ArtDeck/1.4 (app personal de coleccion de cartas)';
+const TCG_UA = 'ArtDeck/1.5 (app personal de coleccion de cartas)';
 const TCG_GAMES = { pokemon: 3, onepiece: 68, 'pokemon-jp': 85 };
 const TCG_TTL = 12 * 3600;
 
@@ -81,8 +85,64 @@ function sealedList(products, prices) {
   return out;
 }
 
+// --- Sellado de Cardmarket (Europa, euros) ---------------------------------------------
+// La guía de precios de Cardmarket es demasiado grande para leerla aquí (plan gratuito: 10 ms de CPU),
+// así que GitHub Actions la resume una vez al día y la envía ya lista. Aquí solo se guarda y se sirve.
+
+const CM_GAMES = ['pokemon', 'onepiece', 'codigos']; // codigos: códigos de barras del sellado (TCGplayer)
+const CM_PARTS = { catalogo: 'cm:', precios: 'cmp:' };
+const CM_MAX = 3 * 1024 * 1024;
+
+function sameSecret(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+/** POST /sellado/cm/subir?juego=…&parte=catalogo|precios (solo GitHub Actions, con la clave CM_CLAVE). */
+async function handleCmUpload(request, env, url) {
+  const plain = { 'Content-Type': 'application/json; charset=utf-8' };
+  const kv = env.ALERTAS || env.COPIAS;
+  const secret = env.CM_CLAVE || '';
+  if (!kv || secret.length < 24) return json({ error: 'Falta el KV «ALERTAS» o el secreto CM_CLAVE (24 caracteres o más)' }, 501, plain);
+  const auth = request.headers.get('Authorization') || '';
+  if (!sameSecret(auth, `Bearer ${secret}`)) return json({ error: 'Clave no válida' }, 403, plain);
+  const juego = url.searchParams.get('juego') || '';
+  const parte = url.searchParams.get('parte') || '';
+  if (!CM_GAMES.includes(juego) || !CM_PARTS[parte] || [...url.searchParams.keys()].length !== 2)
+    return json({ error: 'Parámetros no válidos' }, 400, plain);
+  const len = Number(request.headers.get('content-length') || 0);
+  if (!(len > 0) || len > CM_MAX) return json({ error: 'Tamaño no válido' }, 413, plain);
+  const text = await request.text();
+  if (text.length > CM_MAX) return json({ error: 'Tamaño no válido' }, 413, plain);
+  // Comprobación ligera (sin leer todo el JSON, para no gastar CPU): tiene la forma que espera la app.
+  const okShape = parte === 'catalogo' ? text.startsWith('{"v":1,"juego":"' + juego + '"') : text.startsWith('{"fecha":');
+  if (!okShape || !text.endsWith('}')) return json({ error: 'Formato no válido' }, 400, plain);
+  const fecha = new Date().toISOString();
+  await kv.put(CM_PARTS[parte] + juego, text, { metadata: { fecha } });
+  if (parte === 'catalogo') {
+    const estado = (await kv.get('cm:estado', 'json')) || {};
+    estado[juego] = fecha;
+    await kv.put('cm:estado', JSON.stringify(estado));
+  }
+  return json({ ok: true, juego, parte, bytes: text.length }, 200, plain);
+}
+
+/** GET /sellado/cm?juego=…: el resumen de Cardmarket guardado. */
+async function handleCmRead(url, env, headers) {
+  const juego = url.searchParams.get('juego') || '';
+  if (!CM_GAMES.includes(juego) || [...url.searchParams.keys()].length !== 1) return json({ error: 'Parámetros no válidos' }, 400, headers);
+  const kv = env.ALERTAS || env.COPIAS;
+  if (!kv) return json({ error: 'sin-kv' }, 404, headers);
+  const body = await kv.get(CM_PARTS.catalogo + juego, { type: 'stream', cacheTtl: 3600 });
+  if (!body) return json({ error: 'sin-datos' }, 404, headers);
+  return new Response(body, { headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'private, max-age=3600', ...headers } });
+}
+
 /** GET /sellado/grupos?juego=… y GET /sellado/productos?juego=…&grupo=… */
-async function handleSealed(url, ctx, headers) {
+async function handleSealed(url, ctx, headers, env) {
+  if (url.pathname === '/sellado/cm') return handleCmRead(url, env, headers);
   const params = [...url.searchParams.keys()];
   const juego = url.searchParams.get('juego') || '';
   const grupo = url.searchParams.get('grupo') || '';
@@ -1049,7 +1109,7 @@ async function handlePush(request, env, pathname, headers) {
 /** Precio de tendencia de Cardmarket en TCGdex (el mismo que usa la app). */
 async function tcgdexTrend(lang, cardId, holo) {
   const res = await fetch(`https://api.tcgdex.net/v2/${lang}/cards/${encodeURIComponent(cardId)}`, {
-    headers: { Accept: 'application/json', 'User-Agent': 'ArtDeck/1.4' },
+    headers: { Accept: 'application/json', 'User-Agent': 'ArtDeck/1.5' },
   });
   if (!res.ok) return undefined;
   const c = await res.json();
@@ -1065,7 +1125,7 @@ async function onePieceTrend(cardId, usdPerEur) {
   const code = imageId.split('_')[0];
   if (!usdPerEur || !/^(OP|ST|EB|PRB)\d{2}-\d{3}$/.test(code)) return undefined;
   const path = code.startsWith('ST') ? `decks/card/${code}` : `sets/card/${code}`;
-  const res = await fetch(`${OPTCG_BASE}/${path}/`, { headers: { Accept: 'application/json', 'User-Agent': 'ArtDeck/1.4' } });
+  const res = await fetch(`${OPTCG_BASE}/${path}/`, { headers: { Accept: 'application/json', 'User-Agent': 'ArtDeck/1.5' } });
   if (!res.ok) return undefined;
   const list = await res.json();
   const c = (Array.isArray(list) ? list : []).find((x) => x && x.card_image_id === imageId);
@@ -1091,6 +1151,17 @@ async function sealedTrend(cardId, usdPerEur, groupCache) {
   const r = prices.find((x) => x && x.productId === id && x.subTypeName !== 'Holofoil') || prices.find((x) => x && x.productId === id);
   const usd = r && (num(r.marketPrice) ?? num(r.lowPrice));
   return usd ? Math.round((usd / usdPerEur) * 100) / 100 : undefined;
+}
+
+/** Precio de Cardmarket (euros) de un producto sellado. Id: cm-<juego>-<producto>. */
+const CM_ID = /^cm-(pokemon|onepiece)-(\d{1,9})$/;
+async function cmTrend(env, cardId, cmCache) {
+  const m = CM_ID.exec(cardId);
+  if (!m) return undefined;
+  if (!cmCache.has(m[1])) cmCache.set(m[1], env.ALERTAS.get(CM_PARTS.precios + m[1], 'json').catch(() => null));
+  const data = await cmCache.get(m[1]);
+  const v = data && data.p && data.p[m[2]];
+  return typeof v === 'number' && v > 0 ? v : undefined;
 }
 
 async function ecbUsd() {
@@ -1131,9 +1202,12 @@ async function checkAlerts(env) {
   const prices = new Map();
   const usd = batch.some(([, w]) => w.cardId.startsWith('op:') || w.cardId.startsWith('sl-')) ? await ecbUsd() : undefined;
   const groupCache = new Map();
+  const cmCache = new Map();
   for (const [k, w] of batch) {
     try {
-      const p = w.cardId.startsWith('sl-')
+      const p = w.cardId.startsWith('cm-')
+        ? await cmTrend(env, w.cardId, cmCache)
+        : w.cardId.startsWith('sl-')
         ? await sealedTrend(w.cardId, usd, groupCache)
         : w.cardId.startsWith('op:')
           ? await onePieceTrend(w.cardId, usd)
@@ -1236,6 +1310,9 @@ export default {
     const headers = cors(origin, allowed);
 
     if (url.pathname === '/' || url.pathname === '/estado') {
+      const cmKv = env.ALERTAS || env.COPIAS;
+      const cmOk = !!(cmKv && (env.CM_CLAVE || '').length >= 24);
+      const cmEstado = cmOk ? await cmKv.get('cm:estado', 'json').catch(() => null) : null;
       return json(
         {
           ok: true,
@@ -1246,6 +1323,9 @@ export default {
           avisos: !!env.ALERTAS,
           copia: !!(env.COPIAS || env.ALERTAS),
           sellado: true,
+          // true cuando ya han llegado los precios de Cardmarket (paso G); «preparado» si falta lanzar la tarea de GitHub.
+          selladoEuropa: cmOk ? (cmEstado && cmEstado.pokemon ? true : 'preparado') : false,
+          selladoEuropaFecha: (cmEstado && cmEstado.pokemon) || undefined,
           escaparate: !!(env.COPIAS || env.ALERTAS),
         },
         200,
@@ -1253,6 +1333,15 @@ export default {
       );
     }
     if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers });
+    // Subida diaria desde GitHub Actions: no viene de la web (sin Origin) y se protege con la clave CM_CLAVE.
+    if (url.pathname === '/sellado/cm/subir') {
+      if (request.method !== 'POST') return json({ error: 'Método no permitido' }, 405, {});
+      try {
+        return await handleCmUpload(request, env, url);
+      } catch {
+        return json({ error: 'No se pudo guardar' }, 500, {});
+      }
+    }
     const isAi = url.pathname.startsWith('/ia/');
     const isPush = url.pathname.startsWith('/push/');
     const isCopy = url.pathname.startsWith('/copia/');
@@ -1286,7 +1375,7 @@ export default {
       return handleAi(request, env, url.pathname, headers);
     }
 
-    if (url.pathname.startsWith('/sellado/')) return handleSealed(url, ctx, headers);
+    if (url.pathname.startsWith('/sellado/')) return handleSealed(url, ctx, headers, env);
     if (isShow) {
       try {
         return await handleShowcase(request, env, url, headers);
@@ -1326,7 +1415,7 @@ export default {
         {
           headers: route.auth
             ? { Authorization: `Bearer ${env.PPT_API_KEY}`, Accept: 'application/json' }
-            : { Accept: route.transform ? 'application/xml' : 'application/json', 'User-Agent': 'ArtDeck/1.4' },
+            : { Accept: route.transform ? 'application/xml' : 'application/json', 'User-Agent': 'ArtDeck/1.5' },
         },
         route.tries ?? 3,
       );
