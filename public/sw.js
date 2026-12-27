@@ -6,6 +6,7 @@ const SHELL = `artdeck-shell-${VERSION}`;
 const DATA = 'artdeck-data-v1';
 const IMAGES = 'artdeck-img-v1';
 const OCR = 'artdeck-ocr-v1';
+const ART = 'artdeck-art-v1';
 const BASE = '/artdeck/';
 const MAX_DATA = 600;
 const MAX_IMAGES = 1500;
@@ -92,6 +93,8 @@ self.addEventListener('fetch', (event) => {
   if (url.origin === self.location.origin && url.pathname.startsWith(BASE)) {
     // El lector de texto pesa varios megas: se guarda la primera vez que se usa.
     if (url.pathname.startsWith(BASE + 'ocr/')) return event.respondWith(cacheFirst(req, OCR));
+    // Índice de ilustraciones (unos 3 MB, con la versión en el nombre): igual.
+    if (url.pathname.startsWith(BASE + 'art/')) return event.respondWith(cacheFirst(req, ART));
     if (url.pathname === BASE + 'sw.js') return;
     // Código de la app (con nombre único por versión): primero lo guardado.
     return event.respondWith(cacheFirst(req, SHELL));

@@ -63,7 +63,7 @@ if (fs.existsSync(swPath)) {
       const p = path.join(dir, e.name);
       const rel = path.relative(out, p).split(path.sep).join('/');
       if (e.isDirectory()) {
-        if (rel !== 'ocr') list(p);
+        if (rel !== 'ocr' && rel !== 'art') list(p);
       } else if (!/^(sw\.js|404\.html|\.nojekyll)$/.test(rel) && !/\.map$/.test(rel)) files.push(rel);
     }
   };
