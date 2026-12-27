@@ -5,18 +5,100 @@ import { round2 } from './pricing';
 import { getServerUrl } from './server';
 import type { Game, SealedCatalog, SealedItem, SealedKind, SealedRef } from './types';
 
-// Precios de producto sellado: datos diarios de TCGplayer (mercado de EE. UU., en dólares) que tu
-// servidor de Cloudflare lee de tcgcsv.com. Se pasan a euros con el cambio del Banco Central Europeo.
+// Precios de producto sellado, de dos fuentes gratuitas que lee tu servidor de Cloudflare:
+//  - TCGplayer (mercado de EE. UU., en dólares, vía tcgcsv.com): inglés y japonés de Pokémon, inglés de One Piece.
+//  - Cardmarket (Europa, en euros): GitHub Actions resume cada día su guía de precios pública y la envía a
+//    tu servidor. Cardmarket no separa el sellado de los idiomas europeos (español, inglés, francés…): es
+//    un mismo producto con un mismo precio. La edición japonesa sí va aparte.
+// Nunca se enseña el precio de un idioma como si fuera de otro: si no hay precio para un idioma, se dice.
 
 export const SEALED_SOURCE_NOTE = 'Precio de mercado en EE. UU. (TCGplayer), pasado a euros. Puede diferir de Cardmarket.';
 
-export const CATALOGS: { code: SealedCatalog; label: string; game: Game; lang: string }[] = [
-  { code: 'pokemon', label: 'Pokémon (inglés)', game: 'pokemon', lang: 'en' },
-  { code: 'pokemon-jp', label: 'Pokémon (japonés)', game: 'pokemon', lang: 'ja' },
-  { code: 'onepiece', label: 'One Piece', game: 'onepiece', lang: 'en' },
+export type SealedSource = 'tcgplayer' | 'cardmarket';
+
+export interface CatalogInfo {
+  code: SealedCatalog;
+  label: string;
+  game: Game;
+  lang: string;
+  source: SealedSource;
+  /** Aviso corto sobre lo que significa este precio. */
+  note: string;
+}
+
+const CM_EU_NOTE =
+  'Precio de Cardmarket (Europa) en euros. Cardmarket vende el sellado en español, inglés, francés, alemán e italiano como un mismo producto: es un precio europeo con los idiomas mezclados, no uno solo del español.';
+
+export const CATALOGS: CatalogInfo[] = [
+  { code: 'pokemon', label: 'Pokémon (inglés)', game: 'pokemon', lang: 'en', source: 'tcgplayer', note: SEALED_SOURCE_NOTE },
+  { code: 'pokemon-jp', label: 'Pokémon (japonés)', game: 'pokemon', lang: 'ja', source: 'tcgplayer', note: SEALED_SOURCE_NOTE },
+  { code: 'onepiece', label: 'One Piece (inglés)', game: 'onepiece', lang: 'en', source: 'tcgplayer', note: SEALED_SOURCE_NOTE },
+  { code: 'cm-pokemon-eu', label: 'Pokémon (europeo)', game: 'pokemon', lang: 'es', source: 'cardmarket', note: CM_EU_NOTE },
+  {
+    code: 'cm-pokemon-jp',
+    label: 'Pokémon (japonés)',
+    game: 'pokemon',
+    lang: 'ja',
+    source: 'cardmarket',
+    note: 'Precio de Cardmarket (Europa) en euros de la edición japonesa.',
+  },
+  {
+    code: 'cm-onepiece-en',
+    label: 'One Piece (inglés)',
+    game: 'onepiece',
+    lang: 'en',
+    source: 'cardmarket',
+    note: 'Precio de Cardmarket (Europa) en euros de la edición inglesa.',
+  },
+  {
+    code: 'cm-onepiece-jp',
+    label: 'One Piece (japonés)',
+    game: 'onepiece',
+    lang: 'ja',
+    source: 'cardmarket',
+    note: 'Precio de Cardmarket (Europa) en euros de la edición japonesa (Cardmarket la llama «Non-English»).',
+  },
 ];
 
-const CAT_NUM: Record<SealedCatalog, number> = { pokemon: 3, onepiece: 68, 'pokemon-jp': 85 };
+/** Catálogos de TCGplayer (los que tienen fechas de salida, para el calendario de lanzamientos). */
+export const TCG_CATALOGS = CATALOGS.filter((c) => c.source === 'tcgplayer');
+
+export const catalogInfo = (code: SealedCatalog) => CATALOGS.find((c) => c.code === code)!;
+export const isCm = (cat: SealedCatalog) => cat.startsWith('cm-');
+
+/** Lo que eliges al buscar: juego e idioma. Cada idioma dice qué fuentes tienen su precio. */
+export interface SealedChoice {
+  game: Game;
+  lang: string;
+  label: string;
+  /** Fuentes con precio de este idioma, la preferida primero. */
+  sources: SealedCatalog[];
+  /** Aviso extra, si el precio no es exactamente de ese idioma. */
+  warning?: string;
+}
+
+export const SEALED_CHOICES: SealedChoice[] = [
+  {
+    game: 'pokemon',
+    lang: 'es',
+    label: 'Español',
+    sources: ['cm-pokemon-eu'],
+    warning:
+      'No existe un precio solo del sellado en español. Ves el de Cardmarket (en euros), que junta en un mismo producto el español, inglés, francés, alemán e italiano.',
+  },
+  { game: 'pokemon', lang: 'en', label: 'Inglés', sources: ['cm-pokemon-eu', 'pokemon'] },
+  { game: 'pokemon', lang: 'ja', label: 'Japonés', sources: ['cm-pokemon-jp', 'pokemon-jp'] },
+  { game: 'onepiece', lang: 'en', label: 'Inglés', sources: ['cm-onepiece-en', 'onepiece'] },
+  { game: 'onepiece', lang: 'ja', label: 'Japonés', sources: ['cm-onepiece-jp'] },
+];
+
+const CAT_NUM: Record<string, number> = { pokemon: 3, onepiece: 68, 'pokemon-jp': 85 };
+const CM_SET: Record<string, { juego: 'pokemon' | 'onepiece'; langs: string[] }> = {
+  'cm-pokemon-eu': { juego: 'pokemon', langs: ['eu'] },
+  'cm-pokemon-jp': { juego: 'pokemon', langs: ['ja'] },
+  'cm-onepiece-en': { juego: 'onepiece', langs: ['en'] },
+  'cm-onepiece-jp': { juego: 'onepiece', langs: ['ja'] },
+};
 
 export interface SealedGroup {
   id: number;
@@ -30,15 +112,26 @@ export interface SealedProduct {
   nombre: string;
   imagen?: string;
   usd: { mercado?: number; bajo?: number; medio?: number };
+  /** Solo Cardmarket: precios en euros. */
+  eur?: { tendencia?: number; media?: number; minimo?: number; media30?: number };
+  /** Solo Cardmarket: su categoría (Booster, Display, Elite Trainer Boxes…). */
+  categoria?: string;
 }
 
-/** Id que entiende tu servidor para vigilar el precio (avisos): sl-<catálogo>-<expansión>-<producto>. */
-export const sealedWatchId = (ref: SealedRef) => `sl-${CAT_NUM[ref.cat]}-${ref.group}-${ref.product}`;
+/** Id que entiende tu servidor para vigilar el precio (avisos). */
+export const sealedWatchId = (ref: SealedRef) =>
+  isCm(ref.cat) ? `cm-${CM_SET[ref.cat].juego}-${ref.product}` : `sl-${CAT_NUM[ref.cat]}-${ref.group}-${ref.product}`;
 
 /** Precio de referencia en dólares: el de mercado (ventas reales) o, si no hay, el más bajo a la venta. */
 export const refUsd = (p: SealedProduct['usd']) => p.mercado ?? p.bajo ?? p.medio;
 
 export const toEur = (usd: number | undefined, rate: number) => (usd !== undefined && usd > 0 ? round2(usd / rate) : undefined);
+
+/** Precio de referencia en euros de cualquier fuente: tendencia de Cardmarket, o TCGplayer pasado a euros. */
+export function refEur(p: SealedProduct, rate: number | null): number | undefined {
+  if (p.eur) return p.eur.tendencia ?? p.eur.media ?? p.eur.minimo;
+  return rate ? toEur(refUsd(p.usd), rate) : undefined;
+}
 
 // --- Lectura con caché ---------------------------------------------------------
 
@@ -46,7 +139,10 @@ const TTL = 12 * 3600 * 1000;
 const CACHE_PREFIX = 'artdeck:sealedcache:v1:';
 const mem = new Map<string, { at: number; data: unknown }>();
 
-async function cached<T>(path: string): Promise<T> {
+/** Tu servidor aún no recibe los precios de Cardmarket (falta el paso G de la guía). */
+export class CardmarketMissing extends Error {}
+
+async function cached<T>(path: string, missing?: string): Promise<T> {
   const server = getServerUrl();
   if (!server) throw new Error('Para ver precios de sellado necesitas tu servidor (Ajustes → Servidor de precios).');
   const key = CACHE_PREFIX + path;
@@ -64,8 +160,10 @@ async function cached<T>(path: string): Promise<T> {
   }
   try {
     const res = await fetch(`${server}${path}`);
-    if (res.status === 404)
+    if (res.status === 404) {
+      if (missing) throw new CardmarketMissing(missing);
       throw new Error('Tu servidor aún no tiene los precios de sellado: vuelve a pegar el código del servidor (guía, «Actualizar»).');
+    }
     if (!res.ok) throw new Error(`No se pudieron leer los precios del sellado (error ${res.status}).`);
     const data = (await res.json()) as T;
     const entry = { at: Date.now(), data };
@@ -79,30 +177,83 @@ async function cached<T>(path: string): Promise<T> {
   }
 }
 
+// Cardmarket: un resumen por juego. exps: [id, nombre, fecha]; prods: [id, expansión, nombre, categoría,
+// idioma, tendencia, media, mínimo, media 30 días].
+type CmData = {
+  fecha?: string;
+  exps?: [number, string, string][];
+  prods?: [number, number, string, string, string, number, number, number, number][];
+};
+
+const CM_MISSING =
+  'Tu servidor aún no recibe los precios de Cardmarket. Sigue el paso G de la guía (unos 10 minutos, gratis). Mientras tanto, puedes añadirlo a mano.';
+
+const loadCm = (juego: string) => cached<CmData>(`/sellado/cm?juego=${juego}`, CM_MISSING);
+
+/** Fecha de los precios de Cardmarket que tiene tu servidor (o undefined si aún no hay). */
+export async function cardmarketDate(juego: 'pokemon' | 'onepiece'): Promise<string | undefined> {
+  try {
+    return (await loadCm(juego)).fecha;
+  } catch {
+    return undefined;
+  }
+}
+
+const pos = (v: number) => (typeof v === 'number' && v > 0 ? v : undefined);
+
 export async function listSealedGroups(cat: SealedCatalog): Promise<SealedGroup[]> {
+  if (isCm(cat)) {
+    const { juego, langs } = CM_SET[cat];
+    const d = await loadCm(juego);
+    const has = new Set((d.prods ?? []).filter((p) => langs.includes(p[4])).map((p) => p[1]));
+    return (d.exps ?? []).filter((e) => has.has(e[0])).map((e) => ({ id: e[0], nombre: e[1], fecha: e[2] || undefined }));
+  }
   const d = await cached<{ grupos?: SealedGroup[] }>(`/sellado/grupos?juego=${cat}`);
   const today = new Date().toISOString().slice(0, 10);
   // Fuera lo que aún no ha salido y las cartas de eventos/promos (no tienen sellado).
   return (d.grupos ?? []).filter((g) => (!g.fecha || g.fecha <= today) && !/promo|event cards|prize pack cards|jumbo/i.test(g.nombre));
 }
 
-/** Expansiones que aún no han salido (para el calendario de lanzamientos). */
+/** Expansiones que aún no han salido (para el calendario de lanzamientos). Solo TCGplayer tiene fechas futuras. */
 export async function upcomingGroups(cat: SealedCatalog): Promise<SealedGroup[]> {
+  if (isCm(cat)) return [];
   const d = await cached<{ grupos?: SealedGroup[] }>(`/sellado/grupos?juego=${cat}`);
   const today = new Date().toISOString().slice(0, 10);
   return (d.grupos ?? []).filter((g) => g.fecha && g.fecha > today).sort((a, b) => (a.fecha ?? '').localeCompare(b.fecha ?? ''));
 }
 
 export async function getSealedProducts(cat: SealedCatalog, group: number): Promise<SealedProduct[]> {
+  if (isCm(cat)) {
+    const { juego, langs } = CM_SET[cat];
+    const d = await loadCm(juego);
+    return (d.prods ?? [])
+      .filter((p) => p[1] === group && langs.includes(p[4]))
+      .map((p) => ({
+        id: p[0],
+        nombre: p[2],
+        usd: {},
+        categoria: p[3],
+        eur: { tendencia: pos(p[5]), media: pos(p[6]), minimo: pos(p[7]), media30: pos(p[8]) },
+      }));
+  }
   const d = await cached<{ productos?: SealedProduct[] }>(`/sellado/productos?juego=${cat}&grupo=${group}`);
   return d.productos ?? [];
 }
 
 // --- Tipo de producto y número de sobres -----------------------------------------
 
-/** Tipo de producto a partir del nombre en inglés de TCGplayer. */
-export function kindOf(name: string): SealedKind {
+/** Tipo de producto a partir del nombre en inglés (y de la categoría de Cardmarket, si la hay). */
+export function kindOf(name: string, categoria?: string): SealedKind {
   const n = name.toLowerCase();
+  if (categoria) {
+    const c = categoria.toLowerCase();
+    if (/elite trainer/.test(c)) return 'etb';
+    if (/tins/.test(c)) return 'lata';
+    if (/display|booster boxes/.test(c)) return /bundle/.test(n) ? 'coleccion' : 'caja';
+    if (/blisters/.test(c)) return 'blister';
+    if (c === 'booster') return 'sobre';
+    if (/box set|theme decks|trainer kits|preconstructed|promo products/.test(c)) return 'coleccion';
+  }
   if (/elite trainer box/.test(n)) return 'etb';
   if (/\btin\b|mini tin/.test(n)) return 'lata';
   if (/booster box|half booster|display|case/.test(n)) return 'caja';
@@ -113,9 +264,12 @@ export function kindOf(name: string): SealedKind {
 }
 
 /** Cuántos sobres trae, si se puede saber por el nombre (orientativo). */
-export function packsIn(name: string, cat: SealedCatalog): number | undefined {
+export function packsIn(name: string, catIn: SealedCatalog): number | undefined {
   const n = name.toLowerCase();
+  const cat: SealedCatalog = catIn === 'cm-pokemon-eu' ? 'pokemon' : catIn === 'cm-pokemon-jp' ? 'pokemon-jp' : isCm(catIn) ? 'onepiece' : catIn;
   if (/case|display/.test(n)) return undefined; // cajas de cajas: no comparamos
+  const explicit = /\((\d{1,2}) boosters?\)/.exec(n);
+  if (explicit) return Number(explicit[1]);
   const setOf = /\[set of (\d+)\]/.exec(n);
   if (setOf && /pack/.test(n)) return Number(setOf[1]);
   if (/half booster box/.test(n)) return 18;
@@ -132,13 +286,23 @@ export function packsIn(name: string, cat: SealedCatalog): number | undefined {
   if (/build & battle box/.test(n)) return 4;
   if (/3 pack blister/.test(n)) return 3;
   if (/premium checklane/.test(n)) return 2;
-  if (/sleeved booster pack|booster pack|single pack blister/.test(n)) return 1;
+  if (/sleeved booster pack|booster pack|single pack blister|1-pack blister/.test(n)) return 1;
+  if (/ booster( \(non-english\))?$/.test(n) && !/\(\d+ cards\)/.test(n)) return 1; // nombre de Cardmarket
   return undefined;
 }
 
 /** El sobre suelto de la misma expansión, para comparar precio por sobre. */
 export function loosePack(products: SealedProduct[]): SealedProduct | undefined {
   const name = (p: SealedProduct) => p.nombre.toLowerCase();
+  const cm = products.filter((p) => p.eur);
+  if (cm.length)
+    return cm.find(
+      (p) =>
+        p.categoria === 'Booster' &&
+        / booster( \(non-english\))?$/.test(name(p)) &&
+        !/sleeved|promotion|box/.test(name(p)) &&
+        refEur(p, null) !== undefined,
+    );
   return (
     products.find((p) => / booster pack$/.test(name(p)) && !/sleeved/.test(name(p)) && refUsd(p.usd) !== undefined) ??
     products.find(
@@ -182,7 +346,7 @@ export function rememberPrice(ref: SealedRef, eurPrice: number | undefined) {
 let refreshing: Promise<number> | null = null;
 
 /**
- * Pone al día el precio del sellado enlazado a TCGplayer (como mucho cada 12 h por producto).
+ * Pone al día el precio del sellado enlazado a TCGplayer o Cardmarket (como mucho cada 12 h por producto).
  * Devuelve cuántos productos cambiaron.
  */
 export function refreshSealedPrices(items: SealedItem[], update: (id: string, patch: Partial<SealedItem>) => void): Promise<number> {
@@ -207,11 +371,12 @@ export function refreshSealedPrices(items: SealedItem[], update: (id: string, pa
       }
       for (const s of list) {
         const p = products.find((x) => x.id === s.tcg!.product);
-        const usd = p ? refUsd(p.usd) : undefined;
-        const value = toEur(usd, rate);
+        if (!p) continue;
+        const usd = p.eur ? undefined : refUsd(p.usd);
+        const value = refEur(p, rate);
         if (value === undefined) continue;
         rememberPrice(s.tcg!, value);
-        update(s.id, { marketPrice: value, usd, priceSource: 'tcgplayer', priceDate: new Date().toISOString() });
+        update(s.id, { marketPrice: value, usd, priceSource: p.eur ? 'cardmarket' : 'tcgplayer', priceDate: new Date().toISOString() });
         changed++;
       }
     }
@@ -294,4 +459,49 @@ export function openOrKeep(input: {
         ? '✂️ Si te apetece, ábrelo: cerrado no gana mucho'
         : '⚖️ Da un poco igual: decide por lo que disfrutes';
   return { verdict, title, reasons, perPack, loosePack: input.loose };
+}
+
+// --- El mismo producto en Cardmarket ----------------------------------------------------
+
+const words = (s: string) =>
+  s
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/^[a-z0-9]{1,6}:\s*/, '') // «SV08: Surging Sparks» → «surging sparks»
+    .replace(/pok[eé]mon center/g, 'pokemoncenter')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .trim()
+    .split(' ')
+    .filter((w) => w && !['the', 'and', 'of', 'tcg', 'pack', 'packs'].includes(w));
+
+/**
+ * Busca en Cardmarket el mismo producto que uno de TCGplayer (por expansión y nombre), para tener su
+ * precio en euros. Devuelve null si no hay uno claramente igual.
+ */
+export async function cardmarketTwin(
+  tcgCat: SealedCatalog,
+  name: string,
+  setName: string | undefined,
+): Promise<{ ref: SealedRef; product: SealedProduct } | null> {
+  const cat: SealedCatalog | undefined = tcgCat === 'pokemon' ? 'cm-pokemon-eu' : tcgCat === 'pokemon-jp' ? 'cm-pokemon-jp' : tcgCat === 'onepiece' ? 'cm-onepiece-en' : undefined;
+  if (!cat || !setName) return null;
+  const setWords = words(setName).join(' ');
+  const groups = await listSealedGroups(cat);
+  const group = groups.find((g) => {
+    const gw = words(g.nombre).join(' ');
+    return gw.length >= 4 && (setWords === gw || setWords.endsWith(gw) || gw.endsWith(setWords));
+  });
+  if (!group) return null;
+  const products = await getSealedProducts(cat, group.id);
+  const target = new Set(words(name));
+  let best: { p: SealedProduct; score: number } | null = null;
+  for (const p of products) {
+    const w = new Set(words(p.nombre));
+    const common = [...target].filter((x) => w.has(x)).length;
+    const score = common / Math.max(target.size, w.size);
+    if (!best || score > best.score) best = { p, score };
+  }
+  if (!best || best.score < 0.75) return null;
+  return { ref: { cat, group: group.id, product: best.p.id, set: group.nombre }, product: best.p };
 }

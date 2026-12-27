@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { DEFAULT_DATA, localRepository, newId, type Settings, type UserData, type UserDataRepository } from './storage';
 import { setServerUrl } from './tcgdex';
-import type { CollectionItem, SealedItem, Transaction, WishlistItem } from './types';
+import type { BarcodeLink, CollectionItem, Opening, OpeningPull, SealedItem, Submission, Transaction, WishlistItem } from './types';
 
 type NewCollectionItem = Omit<CollectionItem, 'id' | 'addedAt'>;
 type NewWishlistItem = Omit<WishlistItem, 'id' | 'addedAt'>;
@@ -10,7 +10,8 @@ type NewSealedItem = Omit<SealedItem, 'id' | 'addedAt'>;
 
 interface Store extends UserData {
   ready: boolean;
-  addToCollection(item: NewCollectionItem): void;
+  /** Devuelve el id de la carta añadida. */
+  addToCollection(item: NewCollectionItem): string;
   updateCollectionItem(id: string, patch: Partial<CollectionItem>): void;
   removeFromCollection(id: string): void;
   addToWishlist(item: NewWishlistItem): void;
@@ -21,6 +22,16 @@ interface Store extends UserData {
   addSealed(item: NewSealedItem): void;
   updateSealed(id: string, patch: Partial<SealedItem>): void;
   removeSealed(id: string): void;
+  addOpening(o: Omit<Opening, 'id'>): string;
+  updateOpening(id: string, patch: Partial<Opening>): void;
+  removeOpening(id: string): void;
+  addPull(openingId: string, pull: OpeningPull): void;
+  removePull(openingId: string, index: number): void;
+  addSubmission(s: Omit<Submission, 'id'>): string;
+  updateSubmission(id: string, patch: Partial<Submission>): void;
+  removeSubmission(id: string): void;
+  learnBarcode(code: string, link: BarcodeLink): void;
+  forgetBarcode(code: string): void;
   updateSettings(patch: Partial<Settings>): void;
   /** Sustituye todos los datos (restaurar copia de seguridad). */
   replaceAll(data: UserData): void;
@@ -53,11 +64,14 @@ export function StoreProvider({ children, repository = localRepository }: { chil
     () => ({
       ...data,
       ready,
-      addToCollection: (item) =>
+      addToCollection: (item) => {
+        const id = newId();
         update((d) => ({
           ...d,
-          collection: [{ ...item, id: newId(), addedAt: new Date().toISOString() }, ...d.collection],
-        })),
+          collection: [{ ...item, id, addedAt: new Date().toISOString() }, ...d.collection],
+        }));
+        return id;
+      },
       updateCollectionItem: (id, patch) =>
         update((d) => ({
           ...d,
@@ -81,6 +95,38 @@ export function StoreProvider({ children, repository = localRepository }: { chil
         update((d) => ({ ...d, sealed: [{ ...item, id: newId(), addedAt: new Date().toISOString() }, ...(d.sealed ?? [])] })),
       updateSealed: (id, patch) => update((d) => ({ ...d, sealed: (d.sealed ?? []).map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
       removeSealed: (id) => update((d) => ({ ...d, sealed: (d.sealed ?? []).filter((x) => x.id !== id) })),
+      addOpening: (o) => {
+        const id = newId();
+        update((d) => ({ ...d, openings: [{ ...o, id }, ...(d.openings ?? [])].sort((a, b) => b.date.localeCompare(a.date)) }));
+        return id;
+      },
+      updateOpening: (id, patch) => update((d) => ({ ...d, openings: (d.openings ?? []).map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
+      addPull: (openingId, pull) =>
+        update((d) => ({
+          ...d,
+          openings: (d.openings ?? []).map((o) => (o.id === openingId ? { ...o, pulls: [...o.pulls, pull] } : o)),
+        })),
+      removePull: (openingId, index) =>
+        update((d) => ({
+          ...d,
+          openings: (d.openings ?? []).map((o) => (o.id === openingId ? { ...o, pulls: o.pulls.filter((_, i) => i !== index) } : o)),
+        })),
+      removeOpening: (id) => update((d) => ({ ...d, openings: (d.openings ?? []).filter((x) => x.id !== id) })),
+      addSubmission: (s) => {
+        const id = newId();
+        update((d) => ({ ...d, submissions: [{ ...s, id }, ...(d.submissions ?? [])] }));
+        return id;
+      },
+      updateSubmission: (id, patch) =>
+        update((d) => ({ ...d, submissions: (d.submissions ?? []).map((x) => (x.id === id ? { ...x, ...patch } : x)) })),
+      removeSubmission: (id) => update((d) => ({ ...d, submissions: (d.submissions ?? []).filter((x) => x.id !== id) })),
+      learnBarcode: (code, link) => update((d) => ({ ...d, barcodes: { ...(d.barcodes ?? {}), [code]: link } })),
+      forgetBarcode: (code) =>
+        update((d) => {
+          const next = { ...(d.barcodes ?? {}) };
+          delete next[code];
+          return { ...d, barcodes: next };
+        }),
       updateSettings: (patch) => update((d) => ({ ...d, settings: { ...d.settings, ...patch } })),
       replaceAll: (next) => update(() => next),
     }),

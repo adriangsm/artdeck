@@ -116,7 +116,7 @@ export function sealedCsv(list: SealedItem[]): string {
       String(s.quantity),
       s.purchasePrice,
       s.marketPrice,
-      s.priceSource === 'tcgplayer' ? 'TCGplayer (EE. UU.)' : s.marketPrice !== undefined ? 'A mano' : '',
+      s.priceSource === 'tcgplayer' ? 'TCGplayer (EE. UU.)' : s.priceSource === 'cardmarket' ? 'Cardmarket (Europa)' : s.marketPrice !== undefined ? 'A mano' : '',
       s.priceDate?.slice(0, 10),
       s.notes,
     ]),
@@ -124,8 +124,8 @@ export function sealedCsv(list: SealedItem[]): string {
 }
 
 /** Comparte el archivo (en iPhone: Guardar en Archivos, AirDrop, Mail…) o lo descarga. */
-export async function shareFile(name: string, content: string, type = 'text/csv'): Promise<'shared' | 'downloaded' | 'cancelled'> {
-  const blob = new Blob([content], { type });
+export async function shareFile(name: string, content: string | Blob, type = 'text/csv'): Promise<'shared' | 'downloaded' | 'cancelled'> {
+  const blob = content instanceof Blob ? content : new Blob([content], { type });
   const nav = globalThis.navigator as Navigator & { canShare?: (d: ShareData) => boolean };
   const file = new File([blob], name, { type });
   if (nav?.canShare?.({ files: [file] })) {

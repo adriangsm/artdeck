@@ -81,10 +81,20 @@ export const SEALED_KINDS: { code: SealedKind; label: string }[] = [
   { code: 'otro', label: 'Otro' },
 ];
 
-/** Catálogos de sellado de TCGplayer (vía tu servidor). */
-export type SealedCatalog = 'pokemon' | 'pokemon-jp' | 'onepiece';
+/** Catálogos de sellado (vía tu servidor): TCGplayer (EE. UU.) y Cardmarket (Europa, «cm-»). */
+export type SealedCatalog = 'pokemon' | 'pokemon-jp' | 'onepiece' | 'cm-pokemon-eu' | 'cm-pokemon-jp' | 'cm-onepiece-en' | 'cm-onepiece-jp';
 
-/** Enlace de un producto sellado con su ficha de TCGplayer (para el precio automático). */
+export const SEALED_CATALOG_CODES: SealedCatalog[] = [
+  'pokemon',
+  'pokemon-jp',
+  'onepiece',
+  'cm-pokemon-eu',
+  'cm-pokemon-jp',
+  'cm-onepiece-en',
+  'cm-onepiece-jp',
+];
+
+/** Enlace de un producto sellado con su ficha de TCGplayer o Cardmarket (para el precio automático). */
 export interface SealedRef {
   cat: SealedCatalog;
   group: number; // expansión
@@ -104,8 +114,8 @@ export interface SealedItem {
   purchasePrice?: number; // EUR por unidad
   marketPrice?: number; // EUR por unidad (automático o a mano)
   priceDate?: string; // ISO, cuándo se actualizó el valor
-  /** De dónde sale el valor: a mano o mercado de EE. UU. (TCGplayer) pasado a euros. */
-  priceSource?: 'manual' | 'tcgplayer';
+  /** De dónde sale el valor: a mano, mercado de EE. UU. (TCGplayer) pasado a euros, o Cardmarket (euros). */
+  priceSource?: 'manual' | 'tcgplayer' | 'cardmarket';
   usd?: number; // último precio en dólares (TCGplayer)
   tcg?: SealedRef;
   /** Lo quieres comprar (no cuenta en el valor): aviso si baja de target. */
@@ -140,4 +150,85 @@ export interface Transaction extends CardRef {
   fees?: number; // EUR: comisiones y envío
   counterparty?: string; // a quién / de quién
   date: string; // ISO
+}
+
+// --- Diario de aperturas ---------------------------------------------------------
+
+/** Una carta que salió al abrir (con su valor en ese momento). */
+export interface OpeningPull {
+  name: string;
+  cardId?: string;
+  lang?: string;
+  setName?: string;
+  localId?: string;
+  image?: string;
+  value?: number; // EUR
+  /** Si la añadiste a tu colección. */
+  collectionId?: string;
+}
+
+/** Lo que abriste (caja, ETB, sobres…), lo que te costó y lo que te salió. */
+export interface Opening {
+  id: string;
+  date: string; // ISO
+  productName: string;
+  game: Game;
+  lang?: string;
+  packs?: number;
+  cost?: number; // EUR (todo lo abierto)
+  /** Del sellado que tenías, si salió de ahí. */
+  sealedId?: string;
+  pulls: OpeningPull[];
+  /** Valor aproximado del resto de cartas (comunes, etc.), si quieres contarlo. */
+  bulkValue?: number;
+  notes?: string;
+}
+
+// --- Gradeos enviados ------------------------------------------------------------
+
+export type SubmissionStatus = 'preparando' | 'enviado' | 'recibido' | 'calificando' | 'devuelto';
+
+export const SUBMISSION_STATUSES: { code: SubmissionStatus; label: string }[] = [
+  { code: 'preparando', label: 'Preparando' },
+  { code: 'enviado', label: 'Enviado' },
+  { code: 'recibido', label: 'Recibido por la empresa' },
+  { code: 'calificando', label: 'Calificando' },
+  { code: 'devuelto', label: 'De vuelta en casa' },
+];
+
+export interface SubmissionCard {
+  /** Carta de tu colección, si está en ella. */
+  collectionId?: string;
+  name: string;
+  image?: string;
+  declared?: number; // valor declarado, EUR
+  grade?: string; // nota recibida
+  cert?: string;
+}
+
+/** Un envío a gradear: empresa, cartas, coste, estado y notas recibidas. */
+export interface Submission {
+  id: string;
+  company: string;
+  service?: string; // nivel de servicio
+  sentDate: string; // ISO (fecha del envío)
+  /** Días hábiles que dice tardar la empresa (para estimar la vuelta). */
+  expectedDays?: number;
+  cost?: number; // total: tarifas + envío + seguro, EUR
+  status: SubmissionStatus;
+  tracking?: string;
+  cards: SubmissionCard[];
+  returnedDate?: string;
+  notes?: string;
+}
+
+// --- Códigos de barras aprendidos -------------------------------------------------
+
+/** Lo que es un código de barras (EAN/UPC) de un producto sellado, aprendido al escanearlo. */
+export interface BarcodeLink {
+  name: string;
+  ref?: SealedRef;
+  kind?: SealedKind;
+  game?: Game;
+  lang?: string;
 }

@@ -1,7 +1,19 @@
 import { Platform } from 'react-native';
 import type { PriceHistory } from './history';
 import { DEFAULT_DATA, type UserData } from './storage';
-import { GRADING_COMPANIES, SEALED_KINDS, type SealedItem, type SealedRef } from './types';
+import {
+  GRADING_COMPANIES,
+  SEALED_CATALOG_CODES,
+  SEALED_KINDS,
+  SUBMISSION_STATUSES,
+  type BarcodeLink,
+  type Opening,
+  type OpeningPull,
+  type SealedItem,
+  type SealedRef,
+  type Submission,
+  type SubmissionCard,
+} from './types';
 
 // Copia de seguridad en un archivo JSON. Importante en la versión web:
 // los datos viven en el navegador del móvil y conviene guardarlos aparte.
@@ -77,6 +89,9 @@ export function parseBackup(raw: unknown): { data: UserData; history?: PriceHist
       wishlist: cleanList(d.wishlist),
       transactions: cleanList(d.transactions),
       sealed: cleanSealed(d.sealed),
+      openings: cleanOpenings(d.openings),
+      submissions: cleanSubmissions(d.submissions),
+      barcodes: cleanBarcodes(d.barcodes),
       settings: cleanSettings(d.settings),
     },
     history: cleanHistory(parsed.history),
@@ -175,7 +190,7 @@ function cleanPregrade(p: unknown) {
 function cleanSealedRef(raw: unknown): SealedRef | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const r = raw as Record<string, unknown>;
-  const cat = r.cat === 'pokemon' || r.cat === 'pokemon-jp' || r.cat === 'onepiece' ? r.cat : undefined;
+  const cat = SEALED_CATALOG_CODES.find((c) => c === r.cat);
   const int = (v: unknown, max: number) => (typeof v === 'number' && Number.isInteger(v) && v > 0 && v < max ? v : undefined);
   const group = int(r.group, 1e7);
   const product = int(r.product, 1e9);
@@ -205,7 +220,8 @@ function cleanSealed(list: unknown): SealedItem[] {
       purchasePrice: num(r.purchasePrice),
       marketPrice: num(r.marketPrice),
       priceDate: str(r.priceDate, 30),
-      priceSource: r.priceSource === 'tcgplayer' ? 'tcgplayer' : r.priceSource === 'manual' ? 'manual' : undefined,
+      priceSource:
+        r.priceSource === 'tcgplayer' || r.priceSource === 'cardmarket' || r.priceSource === 'manual' ? r.priceSource : undefined,
       usd: num(r.usd),
       tcg: cleanSealedRef(r.tcg),
       wanted: r.wanted === true ? true : undefined,
@@ -213,6 +229,118 @@ function cleanSealed(list: unknown): SealedItem[] {
       notes: str(r.notes, 1000),
       addedAt: str(r.addedAt, 30) ?? new Date().toISOString(),
     });
+  }
+  return out;
+}
+
+const httpsImage = (v: unknown) => {
+  const s = str(v, 500);
+  return s && /^https:\/\/[^\s"'<>]+$/.test(s) ? s : undefined;
+};
+const isoDate = (v: unknown) => {
+  const s = str(v, 30);
+  return s && /^\d{4}-\d{2}-\d{2}/.test(s) && !Number.isNaN(Date.parse(s)) ? s : undefined;
+};
+const safeId = (v: unknown, max = 80) => {
+  const s = str(v, max);
+  return s && /^[A-Za-z0-9:._-]+$/.test(s) ? s : undefined;
+};
+
+function cleanOpenings(list: unknown): Opening[] {
+  if (!Array.isArray(list)) return [];
+  const out: Opening[] = [];
+  for (const raw of list.slice(0, 5000)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Record<string, unknown>;
+    const id = safeId(r.id, 60);
+    const date = isoDate(r.date);
+    const productName = str(r.productName, 200);
+    if (!id || !date || !productName) continue;
+    const pulls: OpeningPull[] = (Array.isArray(r.pulls) ? r.pulls : [])
+      .slice(0, 500)
+      .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object' && typeof (p as Record<string, unknown>).name === 'string')
+      .map((p) => ({
+        name: String(p.name).slice(0, 200),
+        cardId: safeId(p.cardId),
+        lang: typeof p.lang === 'string' && /^[a-z-]{2,6}$/.test(p.lang) ? p.lang : undefined,
+        setName: str(p.setName, 100),
+        localId: str(p.localId, 40),
+        image: httpsImage(p.image),
+        value: num(p.value),
+        collectionId: safeId(p.collectionId, 60),
+      }));
+    out.push({
+      id,
+      date,
+      productName,
+      game: r.game === 'onepiece' ? 'onepiece' : 'pokemon',
+      lang: typeof r.lang === 'string' && /^[a-z-]{2,6}$/.test(r.lang) ? r.lang : undefined,
+      packs: num(r.packs),
+      cost: num(r.cost),
+      sealedId: safeId(r.sealedId, 60),
+      pulls,
+      bulkValue: num(r.bulkValue),
+      notes: str(r.notes, 1000),
+    });
+  }
+  return out;
+}
+
+function cleanSubmissions(list: unknown): Submission[] {
+  if (!Array.isArray(list)) return [];
+  const statuses = SUBMISSION_STATUSES.map((x) => x.code as string);
+  const out: Submission[] = [];
+  for (const raw of list.slice(0, 2000)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as Record<string, unknown>;
+    const id = safeId(r.id, 60);
+    const company = str(r.company, 30);
+    const sentDate = isoDate(r.sentDate);
+    if (!id || !company || !sentDate) continue;
+    const cards: SubmissionCard[] = (Array.isArray(r.cards) ? r.cards : [])
+      .slice(0, 300)
+      .filter((c): c is Record<string, unknown> => !!c && typeof c === 'object' && typeof (c as Record<string, unknown>).name === 'string')
+      .map((c) => ({
+        collectionId: safeId(c.collectionId, 60),
+        name: String(c.name).slice(0, 200),
+        image: httpsImage(c.image),
+        declared: num(c.declared),
+        grade: str(c.grade, 10),
+        cert: str(c.cert, 40),
+      }));
+    out.push({
+      id,
+      company,
+      service: str(r.service, 60),
+      sentDate,
+      expectedDays: num(r.expectedDays),
+      cost: num(r.cost),
+      status: (statuses.includes(String(r.status)) ? r.status : 'preparando') as Submission['status'],
+      tracking: str(r.tracking, 80),
+      cards,
+      returnedDate: isoDate(r.returnedDate),
+      notes: str(r.notes, 1000),
+    });
+  }
+  return out;
+}
+
+function cleanBarcodes(raw: unknown): Record<string, BarcodeLink> {
+  const out: Record<string, BarcodeLink> = {};
+  if (!raw || typeof raw !== 'object') return out;
+  const kinds = SEALED_KINDS.map((k) => k.code as string);
+  for (const [code, v] of Object.entries(raw as Record<string, unknown>).slice(0, 5000)) {
+    if (!/^\d{8,14}$/.test(code) || !v || typeof v !== 'object') continue;
+    const r = v as Record<string, unknown>;
+    const name = str(r.name, 200);
+    if (!name) continue;
+    out[code] = {
+      name,
+      ref: cleanSealedRef(r.ref),
+      kind: kinds.includes(String(r.kind)) ? (r.kind as BarcodeLink['kind']) : undefined,
+      game: r.game === 'onepiece' ? 'onepiece' : r.game === 'pokemon' ? 'pokemon' : undefined,
+      lang: typeof r.lang === 'string' && /^[a-z-]{2,6}$/.test(r.lang) ? r.lang : undefined,
+    };
   }
   return out;
 }
@@ -225,6 +353,7 @@ function cleanSettings(s: unknown): UserData['settings'] {
     priceServer: str(r.priceServer, 200),
     alertThreshold: num(r.alertThreshold),
     game: r.game === 'onepiece' ? 'onepiece' : 'pokemon',
+    menuSide: r.menuSide === 'left' ? 'left' : undefined,
     aiProvider: r.aiProvider === 'claude' ? 'claude' : r.aiProvider === 'cloudflare' ? 'cloudflare' : undefined,
     gradingFees: cleanFees(r.gradingFees),
     gradingShipping: num(r.gradingShipping),
@@ -254,6 +383,22 @@ function cleanSettings(s: unknown): UserData['settings'] {
           .slice(0, 20)
           .map((g) => ({ lang: g.lang.slice(0, 10), setId: g.setId, setName: String(g.setName ?? '').slice(0, 100), budget: g.budget }))
       : undefined,
+    home:
+      r.home && typeof r.home === 'object'
+        ? {
+            order: (Array.isArray((r.home as Record<string, unknown>).order) ? ((r.home as Record<string, unknown>).order as unknown[]) : [])
+              .filter((x): x is string => typeof x === 'string' && /^[a-z]{2,20}$/.test(x))
+              .slice(0, 30),
+            hidden: (Array.isArray((r.home as Record<string, unknown>).hidden) ? ((r.home as Record<string, unknown>).hidden as unknown[]) : [])
+              .filter((x): x is string => typeof x === 'string' && /^[a-z]{2,20}$/.test(x))
+              .slice(0, 30),
+            shortcuts: Array.isArray((r.home as Record<string, unknown>).shortcuts)
+              ? ((r.home as Record<string, unknown>).shortcuts as unknown[])
+                  .filter((x): x is string => typeof x === 'string' && /^[a-z]{2,20}$/.test(x))
+                  .slice(0, 12)
+              : undefined,
+          }
+        : undefined,
     showcase:
       r.showcase &&
       typeof r.showcase === 'object' &&

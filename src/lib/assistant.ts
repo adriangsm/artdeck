@@ -90,7 +90,7 @@ export async function buildContext(input: ContextInput, question: string): Promi
     out.push('\n## Producto sellado (nombre | tipo | cantidad | pagado/u | valor/u | fuente del valor)');
     for (const s of sealed.filter((x) => !x.wanted).slice(0, 50))
       out.push(
-        `- ${s.name} | ${s.kind} | x${s.quantity} | ${s.purchasePrice !== undefined ? eur(s.purchasePrice) : '-'} | ${s.marketPrice !== undefined ? eur(s.marketPrice) : '-'} | ${s.priceSource === 'tcgplayer' ? 'mercado EE. UU. (TCGplayer) en €' : 'a mano'}`,
+        `- ${s.name} | ${s.kind} | x${s.quantity} | ${s.purchasePrice !== undefined ? eur(s.purchasePrice) : '-'} | ${s.marketPrice !== undefined ? eur(s.marketPrice) : '-'} | ${s.priceSource === 'tcgplayer' ? 'mercado EE. UU. (TCGplayer) en €' : s.priceSource === 'cardmarket' ? 'Cardmarket (Europa, idiomas europeos mezclados salvo japonés)' : 'a mano'}`,
       );
     const wantedSealed = sealed.filter((x) => x.wanted);
     if (wantedSealed.length) {

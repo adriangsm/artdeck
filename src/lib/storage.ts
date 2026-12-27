@@ -1,5 +1,5 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import type { CollectionItem, SealedItem, Transaction, WishlistItem } from './types';
+import type { BarcodeLink, CollectionItem, Opening, SealedItem, Submission, Transaction, WishlistItem } from './types';
 
 // Capa de datos del usuario. Hoy guarda todo en el móvil (AsyncStorage).
 // Para lanzar la app con cuentas de usuario, basta con escribir otra
@@ -7,6 +7,8 @@ import type { CollectionItem, SealedItem, Transaction, WishlistItem } from './ty
 
 export interface Settings {
   catalogLang: string;
+  /** Esquina del botón del menú (por defecto, la derecha). */
+  menuSide?: 'left' | 'right';
   /** Dirección del servidor de precios de ArtDeck (Cloudflare Worker), si lo tienes. */
   priceServer?: string;
   /** Avisar si una carta de tu colección sube o baja más de este % en una semana. */
@@ -33,6 +35,8 @@ export interface Settings {
   goals?: { lang: string; setId: string; setName: string; budget: number }[];
   /** Escaparate publicado (enlace para compartir). */
   showcase?: { id: string; token: string; published: string };
+  /** Inicio a tu gusto: orden de los bloques y los que ocultas. */
+  home?: { order: string[]; hidden: string[]; shortcuts?: string[] };
 }
 
 export interface UserData {
@@ -40,6 +44,12 @@ export interface UserData {
   wishlist: WishlistItem[];
   transactions: Transaction[];
   sealed: SealedItem[];
+  /** Diario de aperturas. */
+  openings?: Opening[];
+  /** Gradeos enviados. */
+  submissions?: Submission[];
+  /** Códigos de barras de sellado que la app ha aprendido (código → producto). */
+  barcodes?: Record<string, BarcodeLink>;
   settings: Settings;
 }
 
@@ -48,6 +58,9 @@ export const DEFAULT_DATA: UserData = {
   wishlist: [],
   transactions: [],
   sealed: [],
+  openings: [],
+  submissions: [],
+  barcodes: {},
   settings: { catalogLang: 'es' },
 };
 
